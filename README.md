@@ -6,7 +6,7 @@ Felwatch keeps the things a Warlock has to maintain in view: armor, demon, stone
 
 It was built for the combat addon restrictions of the modern client, so it keeps working in combat, in battlegrounds and in the open world. See [How it works in combat](#how-it-works-in-combat).
 
-> **Status: 0.1.0, not yet tested in the game.** The logic is covered by automated tests that run the addon against a simulated client, but nobody has run this version in WoW: Forever yet. Expect rough edges, and please report them with the output of `/fw debug`.
+> **Status: 0.3.0, not yet tested in the game.** The logic is covered by automated tests that run the addon against a simulated client, but nobody has run this version in WoW: Forever yet. Expect rough edges, and please report them with the output of `/fw debug`.
 
 ## What it tracks
 
@@ -18,6 +18,24 @@ It was built for the combat addon restrictions of the modern client, so it keeps
 | **Status** | Always | Soul Shard count, your demon and its health |
 
 Only spells your character has learned are tracked, so a level 12 Warlock and a level 60 one each see what applies to them. Every tracker can be switched off.
+
+## First run
+
+The first time a Warlock logs in with Felwatch installed, a quick setup window opens. It lists the features in plain words, each with a tick box:
+
+| Feature | On to begin with |
+| --- | --- |
+| Buff reminders (Demon Armor, Soul Link) | Yes |
+| Stone reminders (Healthstone, Soulstone, weapon stone) | Yes |
+| Soul Shards | Yes |
+| Demon | Yes |
+| Damage over time (Corruption, Immolate, Siphon Life) | No |
+| Curses and Banes | No |
+| Proc alerts | No |
+
+Ticking a feature shows a sample of it on screen straight away, so you can see what you are choosing. **Done** saves your choices and the window does not come back. Pressing Escape only postpones it until the next login, and if you log in during a fight it waits until the fight is over.
+
+`/fw setup` opens the same window again at any time. For finer control, every single tracker has its own switch on the Trackers page of the options.
 
 ## Look and feel
 
@@ -50,6 +68,7 @@ Every group appears with sample content and a labelled handle. Drag each one whe
 | Command | What it does |
 | --- | --- |
 | `/fw` or `/felwatch` | Open the options window |
+| `/fw setup` | Open the quick setup: choose which features are on |
 | `/fw unlock` | Show the frames with sample content and make them draggable |
 | `/fw lock` | Lock the frames in place |
 | `/fw reset` | Reset all frame positions |
@@ -70,25 +89,45 @@ Felwatch does nothing on characters that are not Warlocks.
 
 WoW: Forever runs on the modern game client, and with it come the addon restrictions introduced in *Midnight*: while you are in combat, in a battleground or in an instance, the game can hide aura data from addons. A lookup then does not say "the buff is gone", it says nothing at all. An addon that ignores this either breaks or raises false alarms the moment a fight starts.
 
-Felwatch answers every question from two sources:
+Felwatch has three ways to answer, and uses the best one available at each moment:
 
-1. **A direct reading**, whenever the game allows it. This is exact and always wins.
-2. **Its own estimate**, while the game hides the real thing. The estimate starts from the last direct reading and is kept up to date by your own casts and the known durations: cast Corruption and an 18 second timer starts, cast a different Bane and the old one is replaced, die and every buff is cleared.
+1. **A direct reading**, whenever the game allows it, which is most of the time out of combat. This is exact, and it is what drives the display then.
+2. **Displays drawn by the game itself**, while the game hides auras. The client ships an aura container for addons: Felwatch tells it which unit and which spells to watch and hands it an icon, a timer and a bar, and the game fills them in and shows or hides them on its own. Felwatch never learns the answer, but you see it. This is how a Demon Armor that is dispelled in the middle of a fight still brings up its reminder, and how the timers on your target stay exact in combat.
+3. **Its own estimate**, only where the game's container is not available or cannot be set up for a tracker. The estimate starts from the last direct reading and is kept up to date by your own casts and the known durations. Estimated timers are marked with a tilde (`~12`).
 
-Estimated timers are marked with a tilde (`~12`), so you can tell them apart. When Felwatch has neither a reading nor an estimate for one of your own buffs, for example right after logging in inside a battleground, it shows no reminder for it rather than guess.
+`/fw debug` shows which of the three each tracker is using right now.
 
-### Known limits of the estimate
+### What the game draws for Felwatch
 
-These apply only while the game is hiding aura data:
+| Tracker | While auras are hidden |
+| --- | --- |
+| Demon Armor / Demon Skin, Soul Link | The reminder appears while the buff is missing |
+| Corruption, Immolate, Siphon Life, your Bane, your Curse | Icon and timer while it is on the target, the "missing" look while it is not |
+| Shadow Trance, Decimation, Amplify Curse, Fel Domination | Shown while the buff is up |
 
-- A spell that is resisted, or a buff that an enemy dispels, is not noticed until the next direct reading.
-- An enemy with nothing on record is assumed to be clean, so its trackers show as missing. That is wrong for an enemy you already afflicted and then lost track of, see the next point.
-- Enemies are told apart by their GUID, or by their nameplate where the game hides the GUID too. With enemy nameplates switched off in that situation, a record lasts only while the enemy stays targeted.
-- Shadow Trance is inferred from Shadow Bolt becoming instant. Decimation cannot be inferred and shows only when it can be read.
-- Your demon's health is drawn as a bar without the addon ever reading the number, so there is no low-health warning.
+Soul Shards, stones in your bags and your demon are not auras and are never hidden, so they work the same everywhere.
+
+### Limits while the game is drawing
+
+- A proc is handed to the game only once Felwatch has seen it at least once out of combat, because the game picks auras by spell ID and the ID of a proc is learned by seeing it. The same goes for a spell rank that is not in Felwatch's lists. Until then the estimate is used.
+- The reminders keep a fixed place each while the game draws them, so a row can have a gap where a buff that is up would be.
+- The "running out" colour and the armor reminder's early warning need the remaining time, which only the game knows. In combat a timer keeps the normal colour and the armor reminder appears when the buff is gone, not before.
+- Proc alerts make no sound while the game draws them.
+- Changing a style or theme in the middle of a fight rebuilds these displays on the spot. It is safer to do that out of combat.
+
+### Limits of the estimate
+
+These apply only where the estimate is in use:
+
+- A spell that is resisted is not noticed until the next direct reading.
+- A buff of yours that is removed mid-fight is caught by asking the game whether that exact buff still exists. This only covers a buff that was up before the game started hiding auras, and only if the game answers that question at all.
+- An enemy with nothing on record is assumed to be clean, so its trackers show as missing.
+- Enemies are told apart by their GUID, or by their nameplate where the game hides the GUID too.
+- Shadow Trance is inferred from Shadow Bolt becoming instant. Decimation cannot be inferred.
 
 Other limits in this version:
 
+- Your demon's health is drawn as a bar without the addon ever reading the number, so there is no low-health warning.
 - The weapon stone reminder only checks that your main hand has *a* temporary enchant. It cannot yet tell a Spellstone from a weapon oil.
 - The interface text is English. Spell names come from the game and follow your client's language.
 
@@ -108,8 +147,10 @@ Felwatch/
   UI/Theme.lua        themes and shared media
   UI/Effects.lua      animations
   UI/Widget.lua       one tracker on screen, in any style
+  UI/Engine.lua       displays the game draws while it hides auras
   UI/Groups.lua       the four movable groups
   UI/Options.lua      the options window
+  UI/Setup.lua        the quick setup shown on a first install
 tests/
   wowmock.lua         a stand-in for the game client
   run.lua             the test scenarios
@@ -127,10 +168,16 @@ lua5.1 tests/run.lua
 
 They load the addon into a mock client and walk it through real situations, including combat with aura data hidden, battlegrounds, death, target swaps and every display style. The mock checks widget method names per widget type and reports any global the addon reads that does not exist, which catches most typos. It cannot prove the addon behaves in the real client, so changes still need a look in game.
 
-## Sources
+## Sources and credits
 
 Spell data and API behaviour were taken from the [Warcraft Wiki](https://warcraft.wiki.gg/wiki/World_of_Warcraft:_Forever) and from Blizzard's interface source as mirrored at [Gethe/wow-ui-source](https://github.com/Gethe/wow-ui-source/tree/forever).
 
+The way Felwatch keeps working while auras are hidden, by handing the display to Blizzard's aura container, and in particular the layout trick that shows a *missing* aura, comes from [EverAuras](https://github.com/Hackblarvest/EverAuras) by Hackblarvest (GPL-2.0), a fork of [WeakAuras 2](https://github.com/WeakAuras/WeakAuras2) by way of [M33kAuras](https://github.com/m33shoq/M33kAuras). EverAuras proved the approach in the game; Felwatch's implementation of it is in `UI/Engine.lua`.
+
 ## License
 
-[MIT](LICENSE)
+Copyright (C) 2026 sayex.
+
+Felwatch is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License, version 2](LICENSE). It comes with no warranty.
+
+Version 0.1.0 was published under the MIT license. From 0.2.0 on Felwatch is GPL, so that it can build on other GPL addons.
