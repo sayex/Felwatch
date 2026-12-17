@@ -9,6 +9,7 @@
 ## AddonCompartmentFunc: Felwatch_OnAddonCompartmentClick
 ## X-License: GPL-2.0
 ## X-Website: https://github.com/sayex/Felwatch
+## X-Curse-Project-ID: 1882672
 
 Core\Init.lua
 Core\Database.lua
