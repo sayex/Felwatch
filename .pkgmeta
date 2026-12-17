@@ -1,0 +1,13 @@
+package-as: Felwatch
+
+# The addon lives in the Felwatch/ folder of this repository. Lift it to
+# the top of the package, so the zip holds Felwatch/Felwatch.toc as the
+# game expects.
+move-folders:
+  Felwatch/Felwatch: Felwatch
+
+# Development files stay out of the download. The LICENSE goes in.
+ignore:
+  - tests
+  - tools
+  - README.md

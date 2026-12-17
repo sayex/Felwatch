@@ -204,6 +204,24 @@ lua5.1 tests/run.lua
 
 They load the addon into a mock client and walk it through real situations, including combat with aura data hidden, battlegrounds, death, target swaps and every display style. The mock checks widget method names per widget type and reports any global the addon reads that does not exist, which catches most typos. It cannot prove the addon behaves in the real client, so changes still need a look in game.
 
+### Releasing
+
+Pushing a version tag publishes the addon to CurseForge and as a GitHub release:
+
+```bash
+# after setting ## Version: 0.4.0 in Felwatch/Felwatch.toc and committing it
+git tag v0.4.0
+git push origin v0.4.0
+```
+
+The Release workflow (`.github/workflows/release.yml`) does the rest, in this order:
+1. Checks that the tag matches the TOC's `## Version`.
+2. Runs the tests.
+3. Builds the zip with the [BigWigs packager](https://github.com/BigWigsMods/packager), following `.pkgmeta`.
+4. Uploads the zip to the CurseForge project named by `## X-Curse-Project-ID`.
+
+It needs a CurseForge API token in the repository secret `CF_API_TOKEN`. A tag with `alpha` or `beta` in it, such as `v0.5.0-beta1`, goes out as a beta file. The changelog lists the commits since the previous tag.
+
 ## Sources and credits
 
 Spell data and API behaviour were taken from the [Warcraft Wiki](https://warcraft.wiki.gg/wiki/World_of_Warcraft:_Forever) and from Blizzard's interface source as mirrored at [Gethe/wow-ui-source](https://github.com/Gethe/wow-ui-source/tree/forever).
