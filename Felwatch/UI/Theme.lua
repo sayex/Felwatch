@@ -1,16 +1,63 @@
 -- Felwatch: colour themes, shared textures and sounds.
 local _, ns = ...
 
--- Only files that ship with the game client are used, so the addon needs
--- no media of its own.
+-- Textures from the game client, plus Felwatch's own: white shapes drawn
+-- by tools/make_media.py and tinted here, and the Barlow fonts (SIL Open
+-- Font License, Media/Fonts/OFL.txt).
+local MEDIA = "Interface\\AddOns\\" .. ns.name .. "\\Media\\"
+
 ns.Media = {
     flat = "Interface\\Buttons\\WHITE8x8",
     glow = "Interface\\Buttons\\UI-ActionButton-Border",
     circle = "Interface\\CharacterFrame\\TempPortraitAlphaMask",
     bar = "Interface\\TargetingFrame\\UI-StatusBar",
     question = "Interface\\Icons\\INV_Misc_QuestionMark",
+    round2 = MEDIA .. "Round2.tga",
+    round4 = MEDIA .. "Round4.tga",
+    round8 = MEDIA .. "Round8.tga",
+    line4 = MEDIA .. "Line4.tga",
+    line8 = MEDIA .. "Line8.tga",
+    roundLeft8 = MEDIA .. "RoundLeft8.tga",
+    disc = MEDIA .. "Circle.tga",
+    pill = MEDIA .. "Pill.tga",
+    shadow = MEDIA .. "Shadow.tga",
+    fonts = {
+        regular = MEDIA .. "Fonts\\Barlow-Medium.ttf",
+        bold = MEDIA .. "Fonts\\Barlow-SemiBold.ttf",
+        heading = MEDIA .. "Fonts\\BarlowCondensed-ExtraBold.ttf",
+    },
+    -- The game's own font, for when one of ours cannot be loaded.
     font = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF",
 }
+
+-- Corner radius of each shape, used as its nine-slice margin: the corners
+-- keep their size however large the shape is drawn.
+local SLICES = {
+    [ns.Media.round2] = 2, [ns.Media.round4] = 4, [ns.Media.round8] = 8,
+    [ns.Media.line4] = 4, [ns.Media.line8] = 8, [ns.Media.roundLeft8] = 8,
+    [ns.Media.shadow] = 30,
+}
+
+-- A texture showing one of the shapes above, tinted. A client that cannot
+-- nine-slice gets a plain rectangle instead of stretched corners.
+function ns.Shape(parent, file, layer, subLevel, r, g, b, a)
+    local texture = parent:CreateTexture(nil, layer or "BACKGROUND", nil, subLevel or 0)
+    local margin = SLICES[file]
+    if margin and not texture.SetTextureSliceMargins then
+        file = file == ns.Media.shadow and nil or ns.Media.flat
+    end
+    texture:SetTexture(file)
+    if margin and texture.SetTextureSliceMargins then
+        texture:SetTextureSliceMargins(margin, margin, margin, margin)
+        if texture.SetTextureSliceMode and Enum and Enum.UITextureSliceMode then
+            texture:SetTextureSliceMode(Enum.UITextureSliceMode.Stretched)
+        end
+    end
+    if r then
+        texture:SetVertexColor(r, g, b, a or 1)
+    end
+    return texture
+end
 
 -- accent: healthy and active.  missing / expiring: needs attention.
 ns.Themes = {
@@ -62,36 +109,31 @@ function ns.StatusColor(status)
     return color[1], color[2], color[3]
 end
 
-function ns.SetFont(fontString, size, outline)
-    fontString:SetFont(ns.Media.font, size, outline == false and "" or "OUTLINE")
-end
+-- Barlow has Latin, Greek and Vietnamese letters only; these clients get
+-- the game's own font instead.
+local OTHER_SCRIPTS = { ruRU = true, koKR = true, zhCN = true, zhTW = true }
+local useOwnFonts = not OTHER_SCRIPTS[type(GetLocale) == "function" and GetLocale() or "enUS"]
 
--- A one pixel frame around a region, drawn with four edge textures.
-function ns.AddBorder(frame, r, g, b, a)
-    local edges = {}
-    for index = 1, 4 do
-        local edge = frame:CreateTexture(nil, "BORDER")
-        edge:SetColorTexture(r, g, b, a or 1)
-        edges[index] = edge
+-- role: "regular", "bold" (the default) or "heading". On-screen text is
+-- outlined; text in Felwatch's windows passes outline = false. Falls back
+-- to the game's font if ours cannot be loaded.
+function ns.SetFont(fontString, size, outline, role)
+    local flags = outline == false and "" or "OUTLINE"
+    local path = useOwnFonts and (ns.Media.fonts[role or "bold"] or ns.Media.fonts.bold) or ns.Media.font
+    if fontString:SetFont(path, size, flags) == false or not fontString:GetFont() then
+        fontString:SetFont(ns.Media.font, size, flags)
     end
-    edges[1]:SetPoint("TOPLEFT")
-    edges[1]:SetPoint("TOPRIGHT")
-    edges[1]:SetHeight(1)
-    edges[2]:SetPoint("BOTTOMLEFT")
-    edges[2]:SetPoint("BOTTOMRIGHT")
-    edges[2]:SetHeight(1)
-    edges[3]:SetPoint("TOPLEFT")
-    edges[3]:SetPoint("BOTTOMLEFT")
-    edges[3]:SetWidth(1)
-    edges[4]:SetPoint("TOPRIGHT")
-    edges[4]:SetPoint("BOTTOMRIGHT")
-    edges[4]:SetWidth(1)
-    return edges
 end
 
-function ns.ColorBorder(edges, r, g, b, a)
-    for index = 1, #edges do
-        edges[index]:SetColorTexture(r, g, b, a or 1)
+-- Load the fonts as the addon loads. A window built before the client
+-- has read a new font file can come up with some of its text missing.
+do
+    local warm = CreateFrame("Frame")
+    warm:Hide()
+    for _, path in pairs(ns.Media.fonts) do
+        local text = warm:CreateFontString(nil, "OVERLAY")
+        text:SetFont(path, 12, "")
+        text:SetText("Felwatch")
     end
 end
 

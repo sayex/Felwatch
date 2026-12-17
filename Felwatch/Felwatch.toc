@@ -16,10 +16,12 @@ Core\Data.lua
 Core\Sense.lua
 Core\Trackers.lua
 UI\Theme.lua
+UI\Kit.lua
 UI\Effects.lua
 UI\Widget.lua
 UI\Engine.lua
 UI\Groups.lua
 UI\Options.lua
 UI\Setup.lua
+UI\Minimap.lua
 Core\Commands.lua

@@ -19,19 +19,21 @@ ns.defaults = {
     groups = {
         reminders = {
             enabled = true, style = "icons", size = 46, width = 190, spacing = 8, grow = "CENTER",
-            alpha = 1, labels = true, timers = true, show = "always", x = 0, y = -150,
+            alpha = 1, labels = true, timers = true, show = "always", x = 0, y = -150, sparkle = true,
         },
         target = {
             enabled = true, style = "bars", size = 22, width = 190, spacing = 4, grow = "DOWN",
-            alpha = 1, labels = true, timers = true, show = "always", x = 250, y = -20,
+            -- Effects on the target are missing on every new enemy; a
+            -- sparkle there would never stop.
+            alpha = 1, labels = true, timers = true, show = "always", x = 250, y = -20, sparkle = false,
         },
         procs = {
             enabled = true, style = "orbs", size = 64, width = 190, spacing = 16, grow = "CENTER",
-            alpha = 1, labels = true, timers = true, show = "always", x = 0, y = 170,
+            alpha = 1, labels = true, timers = true, show = "always", x = 0, y = 170, sparkle = false,
         },
         status = {
             enabled = true, style = "icons", size = 36, width = 170, spacing = 6, grow = "RIGHT",
-            alpha = 1, labels = false, timers = true, show = "always", x = -250, y = -20,
+            alpha = 1, labels = false, timers = true, show = "always", x = -250, y = -20, sparkle = true,
         },
     },
     trackers = {

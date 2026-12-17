@@ -3,7 +3,7 @@
 -- A single widget can draw itself in every style, so changing the style of
 -- a group is a relayout rather than a rebuild:
 --   icons  square icon, coloured frame, glow when it needs attention
---   orbs   round icon inside a ring, with a radar ping
+--   orbs   round icon inside a ring, with a soft glowing halo
 --   bars   icon plus a timer bar with name and time
 --   text   compact line: small icon, name, time
 local _, ns = ...
@@ -45,7 +45,8 @@ function Widget.New(parent)
     self.haloGlow:SetAllPoints()
     self.haloDisc = halo:CreateTexture(nil, "BACKGROUND")
     self.haloDisc:SetTexture(Media.flat)
-    self.haloDisc:SetBlendMode("ADD")
+    -- Blended, not added: a soft ring of colour rather than a light source.
+    self.haloDisc:SetBlendMode("BLEND")
     self.haloDisc:SetAllPoints()
 
     -- Icon on a coloured plate; the plate showing around it is the frame
@@ -111,7 +112,7 @@ function Widget.New(parent)
     self.healthBack:SetPoint("TOPLEFT", -1, 1)
     self.healthBack:SetPoint("BOTTOMRIGHT", 1, -1)
 
-    -- Text and the flash sit above everything else
+    -- Text sits above everything else
     local overlay = CreateFrame("Frame", nil, frame)
     overlay:SetAllPoints()
     overlay:SetFrameLevel(level + 6)
@@ -123,18 +124,13 @@ function Widget.New(parent)
     self.label:SetJustifyH("LEFT")
     self.value = NewText(overlay)
     self.value:SetJustifyH("RIGHT")
-    self.flash = overlay:CreateTexture(nil, "OVERLAY")
-    self.flash:SetTexture(Media.flat)
-    self.flash:SetBlendMode("ADD")
-    self.flash:SetAllPoints(body)
-    self.flash:SetAlpha(0)
 
     self.pulse = FX.Pulse(halo, 0.2, 1, 0.55)
-    self.ping = FX.Ping(halo, 1.55, 1.1)
     self.barPulse = FX.Pulse(bar, 0.45, 1, 0.5)
     self.textPulse = FX.Pulse(overlay, 0.4, 1, 0.5)
     self.pop = FX.Pop(frame)
-    self.flashAnim = FX.Flash(self.flash)
+    -- Stars round the icon while something is missing, above everything.
+    self.sparkle = FX.Sparkle(overlay)
 
     return self
 end
@@ -181,6 +177,7 @@ function Widget:Layout(cfg)
     icon:SetPoint("TOPLEFT", body, "TOPLEFT", inset, -inset)
     icon:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -inset, inset)
     self:SetRound(style == "orbs")
+    FX.FitSparkle(self.sparkle, body, size, style == "orbs")
 
     halo:ClearAllPoints()
     halo:SetPoint("CENTER", body, "CENTER", 0, 0)
@@ -276,8 +273,10 @@ function Widget:Apply(state)
 
     local icon = self.icon
     icon:SetTexture(state.icon or Media.question)
-    icon:SetDesaturated(status == "missing" or status == "idle")
-    local tint = (status == "missing" and 0.62) or (status == "idle" and 0.5) or 1
+    -- Something missing keeps its full colour, to stand out; only idle
+    -- trackers are greyed.
+    icon:SetDesaturated(status == "idle")
+    local tint = status == "idle" and 0.5 or 1
     icon:SetVertexColor(tint, tint, tint)
     self.plate:SetVertexColor(r, g, b)
     self.body:SetAlpha(status == "idle" and 0.55 or 1)
@@ -287,12 +286,14 @@ function Widget:Apply(state)
     self.halo:SetShown(glowing)
     if glowing then
         self.haloGlow:SetVertexColor(r, g, b)
-        self.haloDisc:SetVertexColor(r, g, b)
+        self.haloDisc:SetVertexColor(r, g, b, 0.55)
     end
-    FX.Set(self.pulse, glowing and self.style == "icons")
-    FX.Set(self.ping, glowing and self.style == "orbs")
+    FX.Set(self.pulse, glowing)
     FX.Set(self.barPulse, attention and self.style == "bars")
     FX.Set(self.textPulse, attention and self.style == "text")
+    -- Sparkle, in a lighter shade of the status colour so it reads on the
+    -- coloured frame.
+    FX.SetSparkle(self.sparkle, status == "missing" and cfg.sparkle, (r + 1) / 2, (g + 1) / 2, (b + 1) / 2)
 
     -- Timing
     self.expires, self.duration, self.estimated = state.expires, state.duration, state.estimated
@@ -371,15 +372,14 @@ function Widget:Tick(now)
     end
 end
 
--- Entrance animation; flash marks a proc.
-function Widget:Appear(flash)
+-- Entrance animation. Procs used to add a white flash on top; it read as
+-- a flash of the whole screen and was taken out.
+function Widget:Appear()
     FX.Fire(self.pop)
-    if flash then
-        FX.Fire(self.flashAnim)
-    end
 end
 
 function Widget:Hide()
     self.frame:Hide()
     self.shown = false
+    FX.SetSparkle(self.sparkle, false)
 end
