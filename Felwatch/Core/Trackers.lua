@@ -1,0 +1,335 @@
+-- Felwatch: turns the sensed game state into one display state per tracker.
+--
+-- A state says whether the tracker is on screen and how it looks:
+--   show       on screen at all
+--   status     "missing"  needs action now
+--              "expiring" running out, or running low
+--              "active"   up, with time left
+--              "ok"       fine, shown for information (Status group)
+--              "idle"     nothing to do right now (demon put away on a mount)
+--   icon, label, text, count
+--   expires, duration   for the timer (expires 0 = no time limit)
+--   estimated  the timing comes from the addon's own bookkeeping
+--   healthUnit unit whose health the widget draws as a bar
+local _, ns = ...
+
+local Sense = ns.Sense
+local Spells = ns.Spells
+local GetTime = GetTime
+
+local Trackers = { states = {}, byGroup = {} }
+ns.Trackers = Trackers
+
+for _, groupId in ipairs(ns.GroupOrder) do
+    Trackers.byGroup[groupId] = {}
+end
+for _, def in ipairs(ns.TrackerDefs) do
+    local state = { id = def.id, def = def, show = false }
+    Trackers.states[def.id] = state
+    table.insert(Trackers.byGroup[def.group], state)
+end
+
+local function Reset(state)
+    state.show = false
+    state.status, state.icon, state.label, state.text = nil, nil, nil, nil
+    state.expires, state.duration, state.count = nil, nil, nil
+    state.estimated, state.healthUnit = nil, nil
+end
+
+-- "active" or "expiring" depending on the time left.
+local function TimedStatus(expires, threshold)
+    if expires and expires > 0 and expires - GetTime() <= threshold then
+        return "expiring"
+    end
+    return "active"
+end
+
+local function FirstKnown(keys)
+    for _, key in ipairs(keys) do
+        if Sense.IsKnown(key) then
+            return Spells[key]
+        end
+    end
+    return nil
+end
+
+---------------------------------------------------------------------------
+-- Reminders
+---------------------------------------------------------------------------
+local evaluators = {}
+
+-- Demon Armor, or Demon Skin before it is learned.
+function evaluators.armor(state, def)
+    local preferred = FirstKnown(def.spells)
+    if not preferred then
+        return
+    end
+    local sawUnknown, sawEstimate = false, false
+    for _, key in ipairs(def.spells) do
+        local spell = Spells[key]
+        if spell.known then
+            local status, expires, duration, estimated, icon = Sense.PlayerBuff(spell)
+            if status == "active" then
+                status = TimedStatus(expires, ns.cfg.expiringBuff)
+                state.show = status == "expiring"
+                state.status, state.icon, state.label = status, icon or spell.icon, spell.name
+                state.expires, state.duration, state.estimated = expires, duration, estimated
+                return
+            elseif status == "unknown" then
+                sawUnknown = true
+            elseif estimated then
+                sawEstimate = true
+            end
+        end
+    end
+    if sawUnknown then
+        -- The game is hiding the buff and nothing is on record: say nothing
+        -- rather than guess.
+        return
+    end
+    state.show, state.status, state.estimated = true, "missing", sawEstimate
+    state.icon, state.label, state.text = preferred.icon, preferred.name, "Missing"
+end
+
+function evaluators.soulLink(state)
+    local spell = Spells.soulLink
+    if not spell.known then
+        return
+    end
+    local pet = Sense.PetState()
+    if not pet.exists or pet.dead then
+        return
+    end
+    local status = Sense.PlayerBuff(spell)
+    if status == "missing" then
+        state.show, state.status = true, "missing"
+        state.icon, state.label, state.text = spell.icon, spell.name, "Missing"
+    end
+end
+
+function evaluators.stone(state, def)
+    local create = Spells[def.create]
+    if not create.known then
+        return
+    end
+    if Sense.ItemCount(def.item) > 0 then
+        return
+    end
+    state.show, state.status = true, "missing"
+    state.icon, state.label, state.text = create.icon, def.title, "Create"
+end
+
+function evaluators.soulstone(state, def)
+    local create = Spells[def.create]
+    if not create.known then
+        return
+    end
+    local left = Sense.SoulstoneRemaining()
+    if left then
+        if left <= ns.cfg.expiringBuff then
+            state.show, state.status = true, "expiring"
+            state.icon, state.label = create.icon, def.title
+            state.expires, state.duration, state.estimated = GetTime() + left, Spells.soulstoneBuff.duration, true
+        end
+        return
+    end
+    local icon = Sense.ItemIcon(def.item) or create.icon
+    if Sense.ItemCount(def.item) == 0 then
+        state.show, state.status = true, "missing"
+        state.icon, state.label, state.text = icon, def.title, "Create"
+        return
+    end
+    local mode = ns.cfg.soulstoneApply
+    if mode == "always" or (mode == "group" and Sense.ctx.grouped) then
+        state.show, state.status = true, "missing"
+        state.icon, state.label, state.text = icon, def.title, "Use"
+    end
+end
+
+-- Spellstone or Firestone on the main hand.
+function evaluators.weapon(state, def)
+    local create = FirstKnown(def.creates)
+    if not create then
+        return
+    end
+    local status, left = Sense.WeaponEnchant()
+    if status == "absent" then
+        local hasStone = Sense.ItemCount("spellstone") + Sense.ItemCount("firestone") > 0
+        state.show, state.status = true, "missing"
+        state.icon, state.label = Sense.ItemIcon("spellstone") or Sense.ItemIcon("firestone") or create.icon, def.title
+        state.text = hasStone and "Apply" or "Create"
+    elseif status == "present" and left and left <= ns.cfg.expiringBuff then
+        state.show, state.status = true, "expiring"
+        state.icon, state.label = create.icon, def.title
+        state.expires, state.duration = GetTime() + left, 0
+    end
+end
+
+---------------------------------------------------------------------------
+-- Target
+---------------------------------------------------------------------------
+-- One spell, or a family of which a target holds one (Banes, Curses).
+function evaluators.debuff(state, def)
+    local ctx = Sense.ctx
+    if not ctx.hasTarget or (ns.cfg.targetCombatOnly and not ctx.combat) then
+        return
+    end
+    local preferred = FirstKnown(def.spells)
+    if not preferred then
+        return
+    end
+    state.show = true
+    for _, key in ipairs(def.spells) do
+        local spell = Spells[key]
+        if spell.known then
+            local status, expires, duration, estimated, icon = Sense.TargetDebuff(spell)
+            if status == "active" then
+                state.status = TimedStatus(expires, ns.cfg.expiringDot)
+                state.icon, state.label = icon or spell.icon, spell.name
+                state.expires, state.duration, state.estimated = expires, duration, estimated
+                return
+            elseif estimated then
+                state.estimated = true
+            end
+        end
+    end
+    state.status = "missing"
+    state.icon, state.label, state.text = preferred.icon, #def.spells > 1 and def.title or preferred.name, "Missing"
+end
+
+---------------------------------------------------------------------------
+-- Procs
+---------------------------------------------------------------------------
+function evaluators.proc(state, def)
+    local spell = Spells[def.spells[1]]
+    local status, expires, duration, estimated, icon = Sense.PlayerBuff(spell)
+    if status == "unknown" and def.instantCast and Sense.IsInstantCast(def.instantCast) then
+        -- The buff is hidden, but its effect on the spell it empowers is not.
+        status, expires, duration, estimated = "active", 0, 0, true
+    end
+    if status ~= "active" then
+        return
+    end
+    state.show, state.status = true, "active"
+    state.icon, state.label = icon or spell.icon, spell.name or def.title
+    state.expires, state.duration, state.estimated = expires, duration, estimated
+end
+
+---------------------------------------------------------------------------
+-- Status
+---------------------------------------------------------------------------
+function evaluators.shards(state, def)
+    if not Sense.IsKnown("drainSoul") then
+        return
+    end
+    local count = Sense.Shards()
+    state.show = true
+    state.icon, state.label, state.count = Sense.ShardIcon(), def.title, count
+    if count == 0 then
+        state.status, state.text = "missing", "None"
+    elseif count <= ns.cfg.shardWarn then
+        state.status, state.text = "expiring", "Low"
+    else
+        state.status = "ok"
+    end
+end
+
+function evaluators.pet(state, def)
+    local summon = FirstKnown(ns.SummonSpells)
+    if not summon then
+        return
+    end
+    local pet = Sense.PetState()
+    local ctx = Sense.ctx
+    state.show, state.label = true, def.title
+    if pet.exists and not pet.dead then
+        local spell = pet.spell and Spells[pet.spell]
+        state.status, state.icon, state.healthUnit = "ok", spell and spell.icon or summon.icon, "pet"
+        return
+    end
+    local last = Sense.lastSummon and Spells[Sense.lastSummon]
+    state.icon = last and last.icon or summon.icon
+    if pet.exists and pet.dead then
+        state.status, state.text = "missing", "Dead"
+        return
+    end
+    if Sense.PlayerBuff(Spells.sacrificeBuff) == "active" then
+        state.status, state.text = "ok", "Sacrificed"
+    elseif ctx.mounted or ctx.taxi then
+        -- Demons are put away on mounts and flight paths; not a problem.
+        state.status = "idle"
+    else
+        state.status, state.text = "missing", "No demon"
+    end
+end
+
+---------------------------------------------------------------------------
+-- Preview: a fixed sample that shows every look without needing the game
+-- state to cooperate. Used while the frames are unlocked or being styled.
+---------------------------------------------------------------------------
+local SAMPLE = {
+    armor = { status = "missing", text = "Missing" },
+    soulLink = false,
+    healthstone = { status = "missing", text = "Create" },
+    soulstone = { status = "expiring", span = 90, estimated = true },
+    weaponStone = false,
+    corruption = { status = "active", span = 18 },
+    immolate = { status = "expiring", span = 15, phase = 5 },
+    bane = { status = "missing", text = "Missing" },
+    curse = { status = "active", span = 300, estimated = true },
+    siphonLife = false,
+    shadowTrance = { status = "active", span = 10 },
+    decimation = { status = "active", span = 10, phase = 4 },
+    amplifyCurse = false,
+    felDomination = false,
+    shards = { status = "expiring", count = 2, text = "Low" },
+    pet = { status = "ok", healthUnit = "player" },
+}
+
+local SAMPLE_ICONS = {
+    armor = "demonArmor", soulLink = "soulLink", healthstone = "createHealthstone",
+    soulstone = "createSoulstone", weaponStone = "createSpellstone", corruption = "corruption",
+    immolate = "immolate", bane = "baneAgony", curse = "curseElements", siphonLife = "siphonLife",
+    shadowTrance = "shadowTrance", decimation = "decimation", amplifyCurse = "amplifyCurse",
+    felDomination = "felDomination", pet = "summonImp",
+}
+
+local function EvaluatePreview(state, def)
+    local sample = SAMPLE[def.id]
+    if not sample then
+        return
+    end
+    local spell = Spells[SAMPLE_ICONS[def.id] or ""]
+    state.show, state.status = true, sample.status
+    state.icon = def.id == "shards" and Sense.ShardIcon() or (spell and spell.icon)
+    local single = def.spells and #def.spells == 1
+    state.label = (single and spell and spell.name) or def.title
+    state.text, state.count, state.estimated = sample.text, sample.count, sample.estimated
+    state.healthUnit = sample.healthUnit
+    if sample.span then
+        -- A timer that keeps looping so the bars and swipes stay in motion.
+        local now = GetTime()
+        local left = sample.span - ((now + (sample.phase or 0)) % sample.span)
+        if sample.status == "expiring" then
+            left = math.min(left, sample.span * 0.2 + 0.5)
+        end
+        state.expires, state.duration = now + left, sample.span
+    end
+end
+
+---------------------------------------------------------------------------
+function Trackers.Evaluate()
+    local enabled = ns.cfg.trackers
+    local preview = ns.preview
+    for _, def in ipairs(ns.TrackerDefs) do
+        local state = Trackers.states[def.id]
+        Reset(state)
+        if enabled[def.id] ~= false then
+            if preview then
+                EvaluatePreview(state, def)
+            else
+                evaluators[def.kind](state, def)
+            end
+        end
+    end
+end

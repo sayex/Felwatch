@@ -1,0 +1,593 @@
+-- A small stand-in for the WoW client, enough to load Felwatch and drive it
+-- through game situations from plain Lua 5.1.
+--
+-- It models the parts that matter for the addon's logic: frames and their
+-- scripts, events, time, auras, bags, the demon, and the "secret value"
+-- restrictions that hide aura data in combat. Widget methods are checked
+-- against a list per widget type, so a misspelled or misplaced call fails
+-- the tests instead of passing silently.
+
+local Mock = {}
+
+---------------------------------------------------------------------------
+-- Secret values: opaque boxes that raise on any attempt to use them.
+---------------------------------------------------------------------------
+local function forbidden()
+    error("attempt to use a secret value", 2)
+end
+
+local SECRET = {
+    __index = forbidden, __newindex = forbidden, __call = forbidden, __concat = forbidden,
+    __add = forbidden, __sub = forbidden, __mul = forbidden, __div = forbidden, __mod = forbidden,
+    __unm = forbidden, __lt = forbidden, __le = forbidden,
+}
+
+function Mock.Secret(value)
+    return setmetatable({ secret = value }, SECRET)
+end
+
+local function IsSecret(value)
+    return type(value) == "table" and getmetatable(value) == SECRET
+end
+
+---------------------------------------------------------------------------
+-- Widgets
+---------------------------------------------------------------------------
+local function set(list, base)
+    local result = {}
+    if base then
+        for name in pairs(base) do
+            result[name] = true
+        end
+    end
+    for name in list:gmatch("%S+") do
+        result[name] = true
+    end
+    return result
+end
+
+-- Methods that are accepted and ignored, per widget type.
+local REGION = set [[
+    SetPoint ClearAllPoints SetAllPoints SetSize SetWidth SetHeight GetWidth GetHeight GetSize
+    Show Hide SetShown IsShown IsVisible SetAlpha GetAlpha SetParent GetParent GetName
+    CreateAnimationGroup GetCenter GetEffectiveScale SetScale GetScale
+]]
+local VALID = {}
+VALID.Frame = set([[
+    SetScript GetScript HookScript RegisterEvent RegisterUnitEvent UnregisterEvent UnregisterAllEvents
+    CreateTexture CreateFontString CreateMaskTexture SetFrameLevel GetFrameLevel SetFrameStrata
+    SetToplevel EnableMouse SetMovable SetClampedToScreen RegisterForDrag StartMoving
+    StopMovingOrSizing SetID
+]], REGION)
+VALID.Button = set("Click RegisterForClicks Enable Disable", VALID.Frame)
+VALID.StatusBar = set("SetStatusBarTexture SetStatusBarColor SetMinMaxValues SetValue GetValue", VALID.Frame)
+VALID.Slider = set([[
+    SetOrientation SetMinMaxValues SetValueStep SetObeyStepOnDrag SetThumbTexture SetValue GetValue
+]], VALID.Frame)
+VALID.Cooldown = set([[
+    SetCooldown Clear SetHideCountdownNumbers SetDrawEdge SetDrawBling SetReverse SetSwipeColor
+    SetSwipeTexture SetUseCircularEdge
+]], VALID.Frame)
+VALID.Texture = set([[
+    SetTexture GetTexture SetColorTexture SetVertexColor SetTexCoord SetBlendMode SetDesaturated
+    IsDesaturated AddMaskTexture RemoveMaskTexture SetDrawLayer
+]], REGION)
+VALID.MaskTexture = set("SetTexture", REGION)
+VALID.FontString = set([[
+    SetFont SetText GetText SetTextColor SetJustifyH SetJustifyV SetWordWrap GetStringWidth
+]], REGION)
+VALID.AnimationGroup = set("SetLooping CreateAnimation Play Stop IsPlaying SetScript SetToFinalAlpha")
+VALID.Animation = set([[
+    SetDuration SetSmoothing SetFromAlpha SetToAlpha SetScaleFrom SetScaleTo SetOrder SetStartDelay
+    SetDegrees SetOrigin
+]])
+
+local Methods = {}
+
+local function noop() end
+
+local ObjectMeta = {}
+ObjectMeta.__index = function(object, key)
+    local method = Methods[key]
+    local valid = VALID[rawget(object, "kind")]
+    if valid and valid[key] then
+        return method or noop
+    end
+    return nil
+end
+
+local function NewObject(kind, parent, name)
+    local object = setmetatable({
+        kind = kind, parent = parent, name = name, shown = true, scripts = {},
+        alpha = 1, scale = 1, width = 0, height = 0, level = 0, points = {},
+    }, ObjectMeta)
+    if parent and rawget(parent, "level") then
+        object.level = parent.level + 1
+    end
+    return object
+end
+
+function Methods:Show() self.shown = true; local f = self.scripts.OnShow; if f then f(self) end end
+function Methods:Hide()
+    local was = self.shown
+    self.shown = false
+    local f = self.scripts.OnHide
+    if was and f then f(self) end
+end
+function Methods:SetShown(shown)
+    if shown then
+        if not self.shown then Methods.Show(self) end
+    elseif self.shown then
+        Methods.Hide(self)
+    end
+end
+function Methods:IsShown() return self.shown end
+function Methods:IsVisible()
+    local object = self
+    while object do
+        if not object.shown then return false end
+        object = rawget(object, "parent")
+    end
+    return true
+end
+function Methods:SetAlpha(alpha) assert(type(alpha) == "number", "SetAlpha needs a number"); self.alpha = alpha end
+function Methods:GetAlpha() return self.alpha end
+function Methods:SetParent(parent) self.parent = parent end
+function Methods:GetParent() return self.parent end
+function Methods:GetName() return self.name end
+function Methods:SetSize(width, height)
+    assert(type(width) == "number" and type(height) == "number", "SetSize needs two numbers")
+    self.width, self.height = width, height
+end
+function Methods:SetWidth(width) assert(type(width) == "number", "SetWidth needs a number"); self.width = width end
+function Methods:SetHeight(height) assert(type(height) == "number", "SetHeight needs a number"); self.height = height end
+function Methods:GetWidth() return self.width end
+function Methods:GetHeight() return self.height end
+function Methods:GetSize() return self.width, self.height end
+function Methods:SetScale(scale) assert(type(scale) == "number" and scale > 0, "bad scale"); self.scale = scale end
+function Methods:GetScale() return self.scale end
+function Methods:GetEffectiveScale()
+    local scale, object = 1, self
+    while object do
+        scale = scale * (rawget(object, "scale") or 1)
+        object = rawget(object, "parent")
+    end
+    return scale
+end
+function Methods:ClearAllPoints() self.points = {} end
+function Methods:SetPoint(point, ...)
+    assert(type(point) == "string", "SetPoint needs a point name")
+    local args = { ... }
+    local record = { point = point }
+    local index = 1
+    if type(args[index]) == "table" or args[index] == nil and #args > 1 then
+        record.relativeTo = args[index]
+        index = index + 1
+    end
+    if type(args[index]) == "string" then
+        record.relativePoint = args[index]
+        index = index + 1
+    end
+    record.x, record.y = args[index] or 0, args[index + 1] or 0
+    assert(type(record.x) == "number" and type(record.y) == "number", "SetPoint offsets must be numbers")
+    self.points[#self.points + 1] = record
+    self.dragged = nil
+end
+function Methods:SetAllPoints() self.points = { { point = "ALL" } } end
+-- Screen is 1366x768 at scale 1. Only what the addon needs: a frame
+-- anchored by its centre to the screen centre, or one that was dragged.
+function Methods:GetCenter()
+    local scale = Methods.GetEffectiveScale(self)
+    if self.dragged then
+        return self.dragged[1] / scale, self.dragged[2] / scale
+    end
+    if self == UIParent then
+        return 683, 384
+    end
+    local record = self.points[1]
+    if record and record.point == "CENTER" then
+        return 683 / scale + record.x, 384 / scale + record.y
+    end
+    return nil
+end
+function Methods:SetFrameLevel(level) assert(type(level) == "number", "bad frame level"); self.level = level end
+function Methods:GetFrameLevel() return self.level end
+function Methods:SetScript(name, handler)
+    assert(handler == nil or type(handler) == "function", "SetScript needs a function for " .. tostring(name))
+    self.scripts[name] = handler
+end
+function Methods:GetScript(name) return self.scripts[name] end
+function Methods:RegisterEvent(event)
+    if not Mock.knownEvents[event] then
+        error("Attempt to register unknown event \"" .. tostring(event) .. "\"", 2)
+    end
+    Mock.registered[event] = Mock.registered[event] or {}
+    Mock.registered[event][self] = true
+end
+function Methods:RegisterUnitEvent(event, unit1, unit2)
+    if not Mock.knownEvents[event] then
+        error("Attempt to register unknown event \"" .. tostring(event) .. "\"", 2)
+    end
+    Mock.registered[event] = Mock.registered[event] or {}
+    Mock.registered[event][self] = { [unit1] = true, [unit2 or unit1] = true }
+end
+function Methods:CreateTexture() return NewObject("Texture", self) end
+function Methods:CreateFontString() return NewObject("FontString", self) end
+function Methods:CreateMaskTexture() return NewObject("MaskTexture", self) end
+function Methods:CreateAnimationGroup() return NewObject("AnimationGroup", self) end
+function Methods:CreateAnimation(kind)
+    assert(kind == "Alpha" or kind == "Scale" or kind == "Rotation" or kind == "Translation", "unknown animation type")
+    return NewObject("Animation", self)
+end
+function Methods:Play() self.playing = true end
+function Methods:Stop() self.playing = false end
+function Methods:IsPlaying() return self.playing == true end
+function Methods:SetFont(font, size)
+    assert(type(font) == "string" and type(size) == "number", "SetFont needs a path and a size")
+    self.font = font
+end
+function Methods:SetText(text)
+    assert(self.font, "SetText before SetFont")
+    assert(text == nil or type(text) == "string" or type(text) == "number", "SetText needs a string")
+    self.text = text and tostring(text) or ""
+end
+function Methods:GetText() return self.text end
+function Methods:SetTexture(texture) self.texture = texture end
+function Methods:GetTexture() return self.texture end
+function Methods:SetDesaturated(on) self.desaturated = on and true or false end
+function Methods:IsDesaturated() return self.desaturated == true end
+function Methods:SetVertexColor(r, g, b)
+    assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "SetVertexColor needs numbers")
+    self.color = { r, g, b }
+end
+function Methods:SetColorTexture(r, g, b)
+    assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "SetColorTexture needs numbers")
+    self.color = { r, g, b }
+end
+function Methods:SetMinMaxValues(low, high) self.minValue, self.maxValue = low, high end
+function Methods:SetValue(value)
+    self.value = value
+    if self.kind == "Slider" then
+        local handler = self.scripts.OnValueChanged
+        if handler then handler(self, value, false) end
+    end
+end
+function Methods:GetValue() return self.value end
+function Methods:SetCooldown(start, duration)
+    assert(type(start) == "number" and type(duration) == "number", "SetCooldown needs numbers")
+    self.cooldown = { start, duration }
+end
+function Methods:Clear() self.cooldown = nil end
+function Methods:StartMoving() self.moving = true end
+function Methods:StopMovingOrSizing() self.moving = false end
+function Methods:Click()
+    local handler = self.scripts.OnClick
+    if handler then handler(self, "LeftButton") end
+end
+
+local TEMPLATES = { CooldownFrameTemplate = true }
+
+local function CreateFrame(kind, name, parent, template)
+    assert(VALID[kind], "unknown frame type " .. tostring(kind))
+    if template and not TEMPLATES[template] then
+        error("unknown template " .. tostring(template), 2)
+    end
+    local frame = NewObject(kind, parent, name)
+    Mock.frames[#Mock.frames + 1] = frame
+    if name then
+        _G[name] = frame
+    end
+    return frame
+end
+
+---------------------------------------------------------------------------
+-- World state and the game API on top of it
+---------------------------------------------------------------------------
+local EVENTS = set [[
+    PLAYER_LOGIN PLAYER_ENTERING_WORLD PLAYER_TARGET_CHANGED PLAYER_DEAD PLAYER_ALIVE PLAYER_UNGHOST
+    PLAYER_REGEN_DISABLED PLAYER_REGEN_ENABLED ZONE_CHANGED_NEW_AREA PLAYER_UPDATE_RESTING
+    PLAYER_MOUNT_DISPLAY_CHANGED PLAYER_EQUIPMENT_CHANGED GROUP_ROSTER_UPDATE SPELLS_CHANGED
+    BAG_UPDATE_DELAYED UNIT_AURA UNIT_PET UNIT_HEALTH UNIT_MAXHEALTH UNIT_INVENTORY_CHANGED
+    UNIT_SPELLCAST_SUCCEEDED NAME_PLATE_UNIT_ADDED NAME_PLATE_UNIT_REMOVED
+    ADDON_RESTRICTION_STATE_CHANGED SPELL_ACTIVATION_OVERLAY_GLOW_SHOW SPELL_ACTIVATION_OVERLAY_GLOW_HIDE
+]]
+
+local function NewWorld()
+    return {
+        class = "WARLOCK",
+        restricted = false,     -- addon restrictions active: aura data is hidden
+        hideIdentity = false,   -- enemy GUIDs are secret
+        neverSecret = {},       -- spell IDs whose aura stays readable
+        combat = false, dead = false, mounted = false, taxi = false, resting = false, grouped = false,
+        instanceType = "none",
+        spellNames = {}, knownSpells = {}, castTimes = {},
+        auras = { player = {}, target = {} },
+        target = nil,           -- { guid, hostile, dead, plate }
+        pet = nil,              -- { family, dead, health, maxHealth }
+        bags = { [0] = {} },
+        mainHand = 12345, weaponEnchant = nil,
+    }
+end
+
+local function unitAuras(unit)
+    local world = Mock.world
+    world.auras[unit] = world.auras[unit] or {}
+    return world.auras[unit]
+end
+
+local function install()
+    local world = Mock.world
+
+    _G.issecretvalue = IsSecret
+    _G.CreateFrame = CreateFrame
+    _G.UIParent = NewObject("Frame", nil, "UIParent")
+    _G.STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TTF"
+    _G.UISpecialFrames = {}
+    _G.SlashCmdList = {}
+    _G.NUM_TOTAL_EQUIPPED_BAG_SLOTS = 5
+    _G.FelwatchDB = Mock.savedVariables
+    _G.DEFAULT_CHAT_FRAME = { AddMessage = function(_, text) Mock.chat[#Mock.chat + 1] = text end }
+    _G.geterrorhandler = function()
+        return function(err) Mock.errors[#Mock.errors + 1] = tostring(err) end
+    end
+    _G.GetTime = function() return Mock.time end
+    _G.time = function() return 1700000000 + math.floor(Mock.time) end
+    _G.GetBuildInfo = function() return "1.60.1", "71427", "Dec 10 2026", 16001 end
+    _G.PlaySound = function(id) Mock.sounds[#Mock.sounds + 1] = id end
+    _G.Settings = {
+        RegisterCanvasLayoutCategory = function(_, name) return { name = name } end,
+        RegisterAddOnCategory = function() end,
+    }
+
+    _G.UnitClass = function() return "Warlock", world.class, 9 end
+    _G.UnitName = function(unit) return unit == "player" and "Tester" or nil end
+    _G.UnitGUID = function(unit)
+        if unit == "player" then return "Player-1-00000001" end
+        if unit == "target" and world.target then
+            if world.hideIdentity then return Mock.Secret(world.target.guid) end
+            return world.target.guid
+        end
+        return nil
+    end
+    _G.UnitExists = function(unit)
+        if unit == "player" then return true end
+        if unit == "pet" then return world.pet ~= nil end
+        if unit == "target" then return world.target ~= nil end
+        return false
+    end
+    _G.UnitIsDead = function(unit)
+        if unit == "pet" then return world.pet ~= nil and world.pet.dead == true end
+        if unit == "target" then return world.target ~= nil and world.target.dead == true end
+        return false
+    end
+    _G.UnitIsDeadOrGhost = function() return world.dead end
+    _G.UnitCanAttack = function(_, unit) return unit == "target" and world.target ~= nil and world.target.hostile ~= false end
+    _G.UnitIsUnit = function(a, b)
+        local plate = world.target and world.target.plate
+        return a == "target" and plate ~= nil and b == "nameplate" .. plate
+    end
+    _G.UnitAffectingCombat = function() return world.combat end
+    _G.InCombatLockdown = function() return world.combat end
+    _G.IsInInstance = function() return world.instanceType ~= "none", world.instanceType end
+    _G.IsMounted = function() return world.mounted end
+    _G.UnitOnTaxi = function() return world.taxi end
+    _G.IsResting = function() return world.resting end
+    _G.IsInGroup = function() return world.grouped end
+    _G.UnitCreatureFamily = function(unit)
+        if unit == "pet" and world.pet then return "Demon", world.pet.family end
+        return nil
+    end
+    -- Health is always secret for addons, as in the real client.
+    _G.UnitHealth = function(unit)
+        if unit == "pet" and world.pet then return Mock.Secret(world.pet.health or 100) end
+        if unit == "player" then return Mock.Secret(100) end
+        return nil
+    end
+    _G.UnitHealthMax = function(unit)
+        if unit == "pet" and world.pet then return world.pet.maxHealth or 100 end
+        if unit == "player" then return 100 end
+        return nil
+    end
+    _G.GetInventoryItemID = function(_, slot) return slot == 16 and world.mainHand or nil end
+
+    _G.C_PaperDollInfo = {
+        GetTemporaryEnchantmentInfo = function(slot)
+            if slot ~= 16 then return nil end
+            if world.restricted and world.weaponEnchant then return Mock.Secret(world.weaponEnchant) end
+            return world.weaponEnchant
+        end,
+    }
+
+    _G.C_Spell = {
+        GetSpellName = function(id) return world.spellNames[id] end,
+        GetSpellTexture = function(id) return world.spellNames[id] and (136000 + id % 1000) or nil end,
+        GetSpellInfo = function(identifier)
+            local id = identifier
+            if type(identifier) == "string" then
+                id = nil
+                for spellId in pairs(world.knownSpells) do
+                    if world.spellNames[spellId] == identifier then id = spellId end
+                end
+            end
+            if not id or not world.spellNames[id] then return nil end
+            return {
+                name = world.spellNames[id], spellID = id, iconID = 136000 + id % 1000,
+                castTime = world.castTimes[world.spellNames[id]] or 0,
+            }
+        end,
+    }
+    _G.C_SpellBook = {
+        IsSpellKnownOrInSpellBook = function(id) return world.knownSpells[id] == true end,
+    }
+
+    local function hidden(spellId)
+        return world.restricted and not world.neverSecret[spellId]
+    end
+    _G.C_Secrets = {
+        HasSecretRestrictions = function() return true end,
+        ShouldAurasBeSecret = function() return world.restricted end,
+        ShouldSpellAuraBeSecret = function(id) return hidden(id) end,
+    }
+    _G.C_UnitAuras = {
+        GetAuraDataBySpellName = function(unit, name, filter)
+            assert(type(unit) == "string" and type(name) == "string", "bad arguments to GetAuraDataBySpellName")
+            local harmful = filter ~= nil and filter:find("HARMFUL", 1, true) ~= nil
+            local mineOnly = filter ~= nil and filter:find("PLAYER", 1, true) ~= nil
+            for _, aura in ipairs(unitAuras(unit)) do
+                if aura.name == name and (aura.harmful == true) == harmful and (not mineOnly or aura.mine) then
+                    if aura.expirationTime > 0 and aura.expirationTime <= Mock.time then
+                        return nil
+                    end
+                    if hidden(aura.spellId) then
+                        return nil
+                    end
+                    return {
+                        name = aura.name, spellId = aura.spellId, icon = 136000 + aura.spellId % 1000,
+                        expirationTime = aura.expirationTime, duration = aura.duration,
+                        applications = 0, sourceUnit = aura.mine and "player" or nil,
+                    }
+                end
+            end
+            return nil
+        end,
+    }
+
+    _G.C_Container = {
+        GetContainerNumSlots = function(bag) return world.bags[bag] and 16 or 0 end,
+        GetContainerItemInfo = function(bag, slot)
+            local item = world.bags[bag] and world.bags[bag][slot]
+            if not item then return nil end
+            return { itemID = item.id, stackCount = item.count or 1 }
+        end,
+    }
+    _G.C_Item = {
+        GetItemIconByID = function(id) return 130000 + id end,
+    }
+end
+
+---------------------------------------------------------------------------
+-- Driving the mock
+---------------------------------------------------------------------------
+-- Every global the addon reads that does not exist, and every global it
+-- creates, across all runs. A misspelled API name shows up in the first
+-- list; a leaked variable in the second.
+Mock.undefinedReads = {}
+Mock.globalWrites = {}
+
+function Mock.Reset()
+    setmetatable(_G, nil)
+    for name in pairs(Mock.globalWrites) do
+        rawset(_G, name, nil)
+    end
+    Mock.time = 1000
+    Mock.frames = {}
+    Mock.registered = {}
+    Mock.knownEvents = EVENTS
+    Mock.chat, Mock.sounds, Mock.errors = {}, {}, {}
+    Mock.world = NewWorld()
+    install()
+    setmetatable(_G, {
+        __index = function(_, name)
+            Mock.undefinedReads[name] = true
+            return nil
+        end,
+        __newindex = function(globals, name, value)
+            Mock.globalWrites[name] = true
+            rawset(globals, name, value)
+        end,
+    })
+end
+
+function Mock.Fire(event, ...)
+    local listeners = Mock.registered[event]
+    if not listeners then
+        return
+    end
+    local unit = ...
+    local snapshot = {}
+    for frame, filter in pairs(listeners) do
+        snapshot[#snapshot + 1] = { frame, filter }
+    end
+    for _, entry in ipairs(snapshot) do
+        local frame, filter = entry[1], entry[2]
+        if filter == true or filter[unit] then
+            local handler = frame.scripts.OnEvent
+            if handler then
+                handler(frame, event, ...)
+            end
+        end
+    end
+end
+
+-- Lets game time pass, running OnUpdate scripts as the client would.
+function Mock.Advance(seconds, step)
+    step = step or 0.05
+    local remaining = seconds
+    while remaining > 1e-9 do
+        local delta = math.min(step, remaining)
+        remaining = remaining - delta
+        Mock.time = Mock.time + delta
+        for index = 1, #Mock.frames do
+            local frame = Mock.frames[index]
+            local handler = frame.scripts.OnUpdate
+            if handler and Methods.IsVisible(frame) then
+                handler(frame, delta)
+            end
+        end
+    end
+end
+
+function Mock.AddAura(unit, spellId, options)
+    options = options or {}
+    local name = assert(Mock.world.spellNames[spellId], "no name for spell " .. tostring(spellId))
+    Mock.RemoveAura(unit, name)
+    local duration = options.duration or 0
+    table.insert(unitAuras(unit), {
+        name = name, spellId = spellId, duration = duration,
+        expirationTime = duration > 0 and (Mock.time + duration) or 0,
+        harmful = options.harmful == true, mine = options.mine ~= false,
+    })
+    Mock.Fire("UNIT_AURA", unit, {})
+end
+
+function Mock.RemoveAura(unit, name)
+    local list = unitAuras(unit)
+    for index = #list, 1, -1 do
+        if list[index].name == name then
+            table.remove(list, index)
+        end
+    end
+    Mock.Fire("UNIT_AURA", unit, {})
+end
+
+function Mock.Cast(spellId)
+    Mock.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-0-0", spellId)
+end
+
+function Mock.SetTarget(target)
+    Mock.world.target = target
+    Mock.world.auras.target = target and target.auras or {}
+    Mock.Fire("PLAYER_TARGET_CHANGED")
+end
+
+-- items: list of { id = itemID, count = n }
+function Mock.SetBag(items)
+    Mock.world.bags[0] = items
+    Mock.Fire("BAG_UPDATE_DELAYED")
+end
+
+function Mock.SetPet(pet)
+    Mock.world.pet = pet
+    Mock.Fire("UNIT_PET", "player")
+end
+
+function Mock.SetCombat(inCombat, restricted)
+    Mock.world.combat = inCombat
+    if restricted ~= nil then
+        Mock.world.restricted = restricted
+    end
+    Mock.Fire(inCombat and "PLAYER_REGEN_DISABLED" or "PLAYER_REGEN_ENABLED")
+end
+
+Mock.IsSecret = IsSecret
+return Mock
