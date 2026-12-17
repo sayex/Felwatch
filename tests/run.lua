@@ -34,12 +34,24 @@ end
 -- options.class      player class token (default WARLOCK)
 -- options.unlearned  spell keys the character has not learned
 -- options.setup      function(world) run before login
+-- options.saved      saved settings from an earlier session
+-- options.engine     the client offers Blizzard's aura container, so the
+--                    game can draw hidden auras itself (off by default, so
+--                    the other tests exercise the addon's own estimates)
+-- options.fresh      first install: no saved settings at all. Without it
+--                    the quick setup counts as already done, so the other
+--                    tests see the addon with everything switched on.
 local function boot(options)
     options = options or {}
-    Mock.savedVariables = options.saved
+    if options.fresh then
+        Mock.savedVariables = nil
+    else
+        Mock.savedVariables = options.saved or { setupDone = true }
+    end
     Mock.Reset()
     local world = Mock.world
     world.class = options.class or "WARLOCK"
+    world.auraContainer = options.engine == true
 
     local ns = {}
     for _, path in ipairs(tocFiles()) do
@@ -120,6 +132,13 @@ end
 
 local function settle()
     Mock.Advance(0.2)
+end
+
+-- What the game is drawing for a tracker it has taken over: "found",
+-- "missing", "nothing", or nil when its display is not on screen.
+local function drawn(ns, id)
+    local view = ns.Engine.views[id]
+    return view and Mock.Drawn(view.region) or nil
 end
 
 local function hostile(guid, plate)
@@ -234,6 +253,222 @@ test("logging in where auras are hidden shows nothing it cannot know", function(
     settle()
     check(not onScreen(ns, "armor"), "no guess without any reading")
     equal(state(ns, "armor").status, nil, "armor has no status")
+end)
+
+test("a buff dispelled mid-fight is noticed when the game answers for it", function()
+    local ns, world = boot()
+    world.instanceLookup = "works"
+    Mock.AddAura("player", IDS.demonArmor, { duration = 1800 })
+    Mock.AddAura("player", IDS.soulLink)
+    settle()
+    Mock.SetCombat(true, true)
+    settle()
+    check(not onScreen(ns, "armor") and not onScreen(ns, "soulLink"), "quiet while both are up")
+    Mock.RemoveAura("player", "Demon Armor")
+    settle()
+    check(onScreen(ns, "armor"), "armor reminder after the dispel")
+    equal(state(ns, "armor").status, "missing", "armor")
+    local status, _, _, estimated = ns.Sense.PlayerBuff(ns.Spells.demonArmor)
+    equal(status, "missing", "Demon Armor itself")
+    check(not estimated, "seen to be removed, not guessed")
+    check(not onScreen(ns, "soulLink"), "the other buff is untouched")
+    Mock.RemoveAura("player", "Soul Link")
+    settle()
+    check(onScreen(ns, "soulLink"), "soul link reminder after it is removed")
+    -- Putting the armor back up in combat clears the reminder again.
+    Mock.AddAura("player", IDS.demonArmor, { duration = 1800 })
+    Mock.Cast(IDS.demonArmor)
+    settle()
+    check(not onScreen(ns, "armor"), "recast clears it")
+    Mock.Advance(5)
+    check(not onScreen(ns, "armor"), "and the new buff does not trip the check")
+    SlashCmdList.FELWATCH("debug")
+    check(table.concat(Mock.chat, "\n"):find("removal check for hidden buffs: working", 1, true), "debug reports it")
+end)
+
+test("recasting a buff in combat does not look like a removal", function()
+    local ns, world = boot()
+    world.instanceLookup = "works"
+    Mock.AddAura("player", IDS.demonArmor, { duration = 600 })
+    settle()
+    Mock.SetCombat(true, true)
+    settle()
+    -- The refreshed buff is a new instance; the old one no longer exists.
+    Mock.AddAura("player", IDS.demonArmor, { duration = 1800 })
+    Mock.Cast(IDS.demonArmor)
+    Mock.Advance(3)
+    check(not onScreen(ns, "armor"), "no reminder")
+    equal(state(ns, "armor").status, "active", "armor")
+end)
+
+test("no false alarm when the game answers nothing for a hidden buff", function()
+    local ns, world = boot()
+    world.instanceLookup = "blind"
+    Mock.AddAura("player", IDS.demonArmor, { duration = 1800 })
+    settle()
+    Mock.SetCombat(true, true)
+    Mock.Advance(20, 0.5)
+    check(not onScreen(ns, "armor"), "armor is up: silence is not taken for a removal")
+    Mock.RemoveAura("player", "Demon Armor")
+    Mock.Advance(5, 0.5)
+    check(not onScreen(ns, "armor"), "a real dispel cannot be seen in this case")
+    Mock.SetCombat(false, false)
+    settle()
+    check(onScreen(ns, "armor"), "caught as soon as auras are readable again")
+    SlashCmdList.FELWATCH("debug")
+    check(table.concat(Mock.chat, "\n"):find("no answer from the game", 1, true), "debug says why")
+end)
+
+test("no false alarm when the game refuses the lookup for a hidden buff", function()
+    local ns, world = boot()
+    equal(world.instanceLookup, "errors", "the mock's default")
+    Mock.AddAura("player", IDS.demonArmor, { duration = 1800 })
+    settle()
+    Mock.SetCombat(true, true)
+    Mock.Advance(20, 0.5)
+    check(not onScreen(ns, "armor"), "armor is up")
+    Mock.RemoveAura("player", "Demon Armor")
+    Mock.Advance(5, 0.5)
+    check(not onScreen(ns, "armor"), "a real dispel cannot be seen in this case either")
+    SlashCmdList.FELWATCH("debug")
+    check(table.concat(Mock.chat, "\n"):find("refused by the game", 1, true), "debug says why")
+end)
+
+test("game-drawn: a dispel in combat brings up the armor reminder", function()
+    local ns = boot({ engine = true })
+    Mock.AddAura("player", IDS.demonArmor, { duration = 1800 })
+    Mock.AddAura("player", IDS.soulLink)
+    settle()
+    equal(drawn(ns, "armor"), nil, "out of combat the addon draws it itself")
+    check(not onScreen(ns, "armor"), "and armor is up, so nothing shows")
+    Mock.SetCombat(true, true)
+    settle()
+    check(state(ns, "armor").engine, "handed to the game")
+    check(not onScreen(ns, "armor"), "the addon's own widget stays out of it")
+    equal(drawn(ns, "armor"), "nothing", "armor is up: nothing drawn")
+    Mock.RemoveAura("player", "Demon Armor")
+    settle()
+    equal(drawn(ns, "armor"), "missing", "dispelled: the reminder shows")
+    Mock.AddAura("player", IDS.demonSkin, { duration = 1800 })
+    settle()
+    equal(drawn(ns, "armor"), "nothing", "Demon Skin counts too")
+    Mock.RemoveAura("player", "Soul Link")
+    settle()
+    equal(drawn(ns, "soulLink"), "missing", "Soul Link removed: its reminder shows")
+    Mock.SetPet(nil)
+    settle()
+    equal(drawn(ns, "soulLink"), nil, "no demon: no Soul Link reminder")
+    Mock.SetCombat(false, false)
+    settle()
+    equal(drawn(ns, "armor"), nil, "after combat the addon takes over again")
+    check(not onScreen(ns, "armor"), "Demon Skin is still up")
+end)
+
+test("game-drawn: curses and damage over time on the target in combat", function()
+    local ns = boot({ engine = true })
+    Mock.SetCombat(true, true)
+    Mock.SetTarget(hostile())
+    settle()
+    for _, id in ipairs({ "corruption", "immolate", "bane", "curse", "siphonLife" }) do
+        equal(drawn(ns, id), "missing", id .. " on a fresh target")
+        check(state(ns, id).engine and not state(ns, id).estimated, id .. " is not an estimate")
+    end
+    Mock.AddAura("target", IDS.corruption, { duration = 18, harmful = true })
+    Mock.AddAura("target", IDS.baneDoom, { duration = 60, harmful = true })
+    settle()
+    equal(drawn(ns, "corruption"), "found", "corruption applied")
+    equal(drawn(ns, "bane"), "found", "any Bane fills the Bane tracker")
+    equal(drawn(ns, "curse"), "missing", "no Curse yet")
+    Mock.Advance(19, 0.5)
+    equal(drawn(ns, "corruption"), "missing", "corruption ran out")
+    equal(drawn(ns, "bane"), "found", "the Bane is still running")
+    Mock.AddAura("target", IDS.corruption, { duration = 18, harmful = true, mine = false })
+    settle()
+    equal(drawn(ns, "corruption"), "missing", "another Warlock's Corruption does not count")
+    Mock.SetTarget(nil)
+    settle()
+    equal(drawn(ns, "corruption"), nil, "no target: off screen")
+end)
+
+test("game-drawn: a proc is handed over once it has been seen", function()
+    -- Shadow Trance is a buff, not something in the spellbook.
+    local ns = boot({ engine = true, unlearned = { "shadowTrance" } })
+    Mock.SetCombat(true, true)
+    settle()
+    check(not state(ns, "shadowTrance").engine, "never seen: no place kept for it")
+    check(state(ns, "amplifyCurse").engine, "a buff you cast yourself has its place from the start")
+    equal(drawn(ns, "amplifyCurse"), "nothing", "not up")
+    Mock.SetCombat(false, false)
+    Mock.AddAura("player", IDS.shadowTrance, { duration = 10 })
+    settle()
+    check(onScreen(ns, "shadowTrance"), "seen out of combat")
+    Mock.RemoveAura("player", "Shadow Trance")
+    Mock.SetCombat(true, true)
+    settle()
+    check(state(ns, "shadowTrance").engine, "now the game draws it")
+    equal(drawn(ns, "shadowTrance"), "nothing", "not up")
+    Mock.AddAura("player", IDS.shadowTrance, { duration = 10 })
+    Mock.AddAura("player", IDS.amplifyCurse, { duration = 30 })
+    settle()
+    equal(drawn(ns, "shadowTrance"), "found", "proc shown")
+    equal(drawn(ns, "amplifyCurse"), "found", "buff shown")
+end)
+
+test("game-drawn: a rank that is not listed is learned once seen", function()
+    local ns, world = boot({ engine = true })
+    world.spellNames[999001] = "Corruption"
+    Mock.SetTarget(hostile())
+    Mock.AddAura("target", 999001, { duration = 300, harmful = true })
+    settle()
+    equal(state(ns, "corruption").status, "active", "read by name out of combat")
+    check(FelwatchDB.auraIds.corruption[999001], "its spell ID is remembered")
+    Mock.SetCombat(true, true)
+    settle()
+    equal(drawn(ns, "corruption"), "found", "the game's display matches it in combat")
+end)
+
+test("game-drawn: every style builds and never writes to regions the game owns", function()
+    local ns = boot({ engine = true })
+    Mock.AddAura("player", IDS.shadowTrance, { duration = 600 })
+    Mock.SetTarget(hostile())
+    Mock.AddAura("target", IDS.corruption, { duration = 600, harmful = true })
+    settle()
+    for _, hidden in ipairs({ false, true, false, true }) do
+        Mock.SetCombat(hidden, hidden)
+        for _, style in ipairs({ "icons", "orbs", "bars", "text" }) do
+            for _, group in pairs(ns.cfg.groups) do
+                group.style, group.labels, group.timers = style, style ~= "orbs", style ~= "text"
+            end
+            ns.cfg.theme = hidden and "shadow" or "ember"
+            ns:Fire("SETTINGS_CHANGED")
+            Mock.Advance(1)
+            if hidden then
+                equal(drawn(ns, "corruption"), "found", style .. ": corruption")
+                equal(drawn(ns, "immolate"), "missing", style .. ": immolate")
+                equal(drawn(ns, "armor"), "missing", style .. ": armor")
+                equal(drawn(ns, "shadowTrance"), "found", style .. ": proc")
+            else
+                equal(drawn(ns, "corruption"), nil, style .. ": the addon draws out of combat")
+                check(onScreen(ns, "corruption") and onScreen(ns, "armor"), style .. ": own widgets")
+            end
+        end
+    end
+    SlashCmdList.FELWATCH("debug")
+    local text = table.concat(Mock.chat, "\n")
+    check(text:find("game-drawn displays: available", 1, true), "debug reports the container")
+    check(text:find("drawn by the game", 1, true), "debug names the handed-over trackers")
+end)
+
+test("without the aura container the addon falls back to its estimates", function()
+    local ns = boot()
+    Mock.AddAura("player", IDS.demonArmor, { duration = 1800 })
+    settle()
+    Mock.SetCombat(true, true)
+    settle()
+    check(not state(ns, "armor").engine, "not handed over")
+    equal(state(ns, "armor").status, "active", "estimate in use")
+    SlashCmdList.FELWATCH("debug")
+    check(table.concat(Mock.chat, "\n"):find("game-drawn displays: unavailable", 1, true), "debug says so")
 end)
 
 test("a spell flagged never-secret is read directly in combat", function()
@@ -721,6 +956,131 @@ test("a long session in restricted combat raises no errors", function()
     check(ns.ready, "still running")
 end)
 
+test("first install: quick setup opens with a short starter list", function()
+    local ns = boot({ fresh = true })
+    check(ns.Setup.IsOpen(), "setup window shown")
+    check(ns.preview, "samples shown while choosing")
+    equal(FelwatchDB.setupDone, false, "not finished yet")
+    for _, id in ipairs({ "armor", "soulLink", "healthstone", "soulstone", "weaponStone", "shards", "pet" }) do
+        equal(ns.cfg.trackers[id], true, id .. " starts on")
+    end
+    for _, id in ipairs({ "corruption", "immolate", "siphonLife", "curse", "bane", "shadowTrance", "decimation" }) do
+        equal(ns.cfg.trackers[id], false, id .. " starts off")
+    end
+    check(onScreen(ns, "armor") and onScreen(ns, "shards"), "starter samples on screen")
+    check(not onScreen(ns, "corruption") and not onScreen(ns, "shadowTrance"), "other samples hidden")
+    equal(#Mock.sounds, 0, "samples make no sound")
+end)
+
+test("quick setup: ticking a feature shows it at once, Done saves", function()
+    local ns = boot({ fresh = true })
+    ns.Setup.rows.dots:Click()
+    settle()
+    equal(ns.cfg.trackers.corruption, true, "damage over time switched on")
+    equal(ns.cfg.trackers.siphonLife, true, "all of the module's trackers follow")
+    check(onScreen(ns, "corruption"), "its sample appears")
+    ns.Setup.rows.buffs:Click()
+    settle()
+    equal(ns.cfg.trackers.armor, false, "buff reminders switched off")
+    check(not onScreen(ns, "armor"), "its sample disappears")
+    ns.Setup.rows.buffs:Click()
+    ns.Setup.rows.procs:Click()
+    settle()
+    check(onScreen(ns, "armor") and onScreen(ns, "shadowTrance"), "back on, with procs")
+
+    ns.Setup.done:Click()
+    settle()
+    check(not ns.Setup.IsOpen(), "window closed")
+    check(not ns.preview, "samples gone")
+    equal(FelwatchDB.setupDone, true, "finished")
+    check(Mock.chat[#Mock.chat]:find("/fw setup", 1, true), "says how to get back")
+    check(onScreen(ns, "armor"), "real state now: armor is missing")
+    check(not onScreen(ns, "shadowTrance"), "real state now: no proc")
+end)
+
+test("quick setup does not come back once finished", function()
+    local ns = boot({ fresh = true })
+    ns.Setup.rows.curses:Click()
+    ns.Setup.done:Click()
+    local saved = FelwatchDB
+    ns = boot({ saved = saved })
+    check(not ns.Setup.IsOpen(), "not shown again")
+    equal(ns.cfg.trackers.curse, true, "choices kept")
+    equal(ns.cfg.trackers.corruption, false, "choices kept")
+    Mock.SetTarget(hostile())
+    settle()
+    check(onScreen(ns, "curse"), "chosen tracker works")
+    check(not onScreen(ns, "corruption"), "unchosen tracker stays off")
+end)
+
+test("an install from before the quick setup is left alone", function()
+    local ns = boot({ saved = { profiles = { Default = { theme = "ember" } } } })
+    check(not ns.Setup.IsOpen(), "no setup window")
+    equal(FelwatchDB.setupDone, true, "counted as done")
+    equal(ns.cfg.trackers.corruption, true, "everything still on")
+    equal(ns.cfg.theme, "ember", "settings untouched")
+end)
+
+test("Escape postpones the quick setup instead of finishing it", function()
+    local ns = boot({ fresh = true })
+    ns.Setup.rows.dots:Click()
+    FelwatchSetup:Hide()
+    settle()
+    check(not ns.preview, "samples gone")
+    equal(FelwatchDB.setupDone, false, "still pending")
+    local saved = FelwatchDB
+    ns = boot({ saved = saved })
+    check(ns.Setup.IsOpen(), "back at the next login")
+    equal(ns.cfg.trackers.corruption, true, "earlier ticks kept, not reset to the starter list")
+end)
+
+test("quick setup waits for combat to end", function()
+    local ns = boot({ fresh = true, setup = function(world) world.combat = true end })
+    check(not ns.Setup.IsOpen(), "not during a fight")
+    equal(ns.cfg.trackers.corruption, false, "starter list already applied")
+    Mock.SetCombat(false)
+    settle()
+    check(ns.Setup.IsOpen(), "shown once the fight is over")
+end)
+
+test("quick setup can be reopened and leaves current choices alone", function()
+    local ns = boot()
+    SlashCmdList.FELWATCH("setup")
+    check(ns.Setup.IsOpen(), "opened by command")
+    equal(ns.cfg.trackers.corruption, true, "nothing reset")
+    local before = #Mock.chat
+    ns.Setup.more:Click()
+    check(not ns.Setup.IsOpen() and ns.Options.IsOpen(), "All options moves on to the options window")
+    equal(#Mock.chat, before, "no first-run message on a rerun")
+    SlashCmdList.FELWATCH("")
+    check(not ns.Options.IsOpen(), "options closed")
+end)
+
+test("a first login on another class leaves the setup for the Warlock", function()
+    local ns = boot({ fresh = true, class = "MAGE" })
+    check(not ns.Setup.IsOpen(), "nothing shown on a Mage")
+    SlashCmdList.FELWATCH("setup")
+    check(not ns.Setup.IsOpen(), "not even on request")
+    local saved = FelwatchDB
+    ns = boot({ saved = saved })
+    check(ns.Setup.IsOpen(), "shown on the first Warlock login")
+end)
+
+test("every module covers real trackers and every tracker is in a module", function()
+    local ns = boot()
+    local covered = {}
+    for _, module in ipairs(ns.Modules) do
+        for _, id in ipairs(module.trackers) do
+            check(ns.Trackers.states[id], "unknown tracker " .. id .. " in module " .. module.id)
+            check(not covered[id], id .. " is in two modules")
+            covered[id] = true
+        end
+    end
+    for _, def in ipairs(ns.TrackerDefs) do
+        check(covered[def.id], def.id .. " is in no module")
+    end
+end)
+
 test("touches only the globals it is meant to", function()
     Mock.errors = {}
     -- Older API names the addon falls back to when the newer one is absent,
@@ -741,7 +1101,8 @@ test("touches only the globals it is meant to", function()
     local leaked = {}
     for name in pairs(Mock.globalWrites) do
         local expected = name == "SLASH_FELWATCH1" or name == "SLASH_FELWATCH2" or name == "SlashCmdList"
-            or name == "FelwatchDB" or name == "FelwatchOptions" or name == "Felwatch_OnAddonCompartmentClick"
+            or name == "FelwatchDB" or name == "FelwatchOptions" or name == "FelwatchSetup"
+            or name == "Felwatch_OnAddonCompartmentClick"
             or name:find("^FelwatchGroup_") ~= nil
         if not expected then
             leaked[#leaked + 1] = name
