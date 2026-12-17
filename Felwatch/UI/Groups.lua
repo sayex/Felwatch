@@ -100,6 +100,15 @@ function Group:GetWidget(id)
     return widget
 end
 
+-- Sets up, ahead of time, the displays the game draws while it hides
+-- auras. Each one sits exactly where the tracker's own widget would be.
+function Group:PrepareEngine()
+    for _, state in ipairs(self.states) do
+        local widget = self:GetWidget(state.id)
+        ns.Engine.Prepare(self.anchor, widget.frame, state.def, self.cfg)
+    end
+end
+
 function Group:ApplySettings()
     local cfg = ns.cfg.groups[self.id]
     self.cfg = cfg
@@ -111,6 +120,7 @@ function Group:ApplySettings()
     for _, widget in pairs(self.widgets) do
         widget:Layout(cfg)
     end
+    self:PrepareEngine()
 
     local handle = self.handle
     local accent = ns.Theme().accent
@@ -211,20 +221,34 @@ function Group:Update()
         local widget = self:GetWidget(state.id)
         used[state.id] = true
         grow = Place(self, widget, index, count, width, height)
-        widget:Apply(state)
-        if not widget.shown then
-            widget.shown = true
-            widget.frame:Show()
-            local isProc = self.id == "procs"
-            widget:Appear(isProc)
-            if isProc and not ns.preview then
-                ns.PlaySound("proc")
+        if state.engine then
+            -- The game draws this one. The widget stays hidden and only
+            -- marks the place.
+            if widget.shown then
+                widget:Hide()
+            end
+            ns.Engine.Show(state.id)
+        else
+            widget:Apply(state)
+            if not widget.shown then
+                widget.shown = true
+                widget.frame:Show()
+                local isProc = self.id == "procs"
+                widget:Appear(isProc)
+                if isProc and not ns.preview then
+                    ns.PlaySound("proc")
+                end
             end
         end
     end
     for id, widget in pairs(self.widgets) do
         if not used[id] and widget.shown then
             widget:Hide()
+        end
+    end
+    for _, state in ipairs(self.states) do
+        if not (state.engine and used[state.id]) then
+            ns.Engine.Hide(state.id)
         end
     end
 
@@ -296,5 +320,14 @@ end
 ns:Listen("SETTINGS_CHANGED", function()
     if UI.started then
         UI.ApplySettings()
+    end
+end)
+
+-- The spellbook changed, or an aura showed a spell ID not seen before.
+ns:Listen("AURA_IDS_CHANGED", function()
+    if UI.started then
+        for _, id in ipairs(ns.GroupOrder) do
+            UI.groups[id]:PrepareEngine()
+        end
     end
 end)

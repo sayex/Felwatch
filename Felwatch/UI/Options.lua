@@ -230,6 +230,9 @@ local function Heading(parent, label)
     return holder
 end
 
+-- The quick setup window is built from the same parts.
+ns.Controls = { Text = NewText, Check = Check, Push = Push, Arrow = ArrowButton, Accent = Accent }
+
 ---------------------------------------------------------------------------
 -- Pages
 ---------------------------------------------------------------------------
@@ -306,6 +309,7 @@ local function BuildGeneral()
         ns.cfg.scale = value
     end, Percent))
     page:Add(Push(page, "Reset positions", function() ns.ResetPositions() end))
+    page:Add(Push(page, "Quick setup", function() ns.Setup.Open() end))
 
     page:Add(Heading(page, "Behaviour"), 2)
     page:Add(Check(page, "Sound on proc alerts", function() return cfg().sound end, function(value)
@@ -513,15 +517,27 @@ local function Build()
     currentPage = "general"
 end
 
-function Options.Toggle()
+local function Ready()
     if not ns.isWarlock then
         ns.Print("this character is not a Warlock, so there is nothing to set up.")
-        return
+        return false
     end
     if not frame then
         Build()
     end
-    frame:SetShown(not frame:IsShown())
+    return true
+end
+
+function Options.Open()
+    if Ready() then
+        frame:Show()
+    end
+end
+
+function Options.Toggle()
+    if Ready() then
+        frame:SetShown(not frame:IsShown())
+    end
 end
 
 function Options.IsOpen()

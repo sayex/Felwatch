@@ -183,6 +183,8 @@ local function ReadFields(aura)
         count = Plain(aura.applications),
         icon = Plain(aura.icon),
         name = Plain(aura.name),
+        instance = Plain(aura.auraInstanceID),
+        spellId = Plain(aura.spellId),
     }
 end
 
@@ -248,15 +250,124 @@ local function ReadAura(unit, def, filter)
 end
 
 ---------------------------------------------------------------------------
+-- Spell IDs for the game-drawn displays (UI/Engine.lua)
+--
+-- The game's aura container picks auras by spell ID, not by name. The IDs
+-- come from three places: the ranks listed in Data.lua that this client
+-- knows, the rank found in the spellbook, and every ID actually seen on an
+-- aura while it could be read. The last one covers buffs whose ID differs
+-- from the spell that causes them, and ranks missing from the lists.
+---------------------------------------------------------------------------
+local function NoteAuraId(def, id)
+    if not id then
+        return
+    end
+    local seen = ns.db.auraIds
+    local list = seen[def.key]
+    if not list then
+        list = {}
+        seen[def.key] = list
+    end
+    if not list[id] then
+        list[id] = true
+        ns:Fire("AURA_IDS_CHANGED")
+    end
+end
+
+-- True once the aura has been read directly at least once.
+function Sense.Seen(key)
+    return ns.db.auraIds[key] ~= nil
+end
+
+-- Set of spell IDs for a list of spell keys, plus a string that changes
+-- whenever the set does.
+function Sense.AuraIds(keys)
+    local ids, ordered = {}, {}
+    local function add(id)
+        if id and not ids[id] then
+            ids[id] = true
+            ordered[#ordered + 1] = id
+        end
+    end
+    for _, key in ipairs(keys) do
+        local def = Spells[key]
+        for _, id in ipairs(def.ids) do
+            if idIndex[id] == key then
+                add(id)
+            end
+        end
+        add(def.knownId)
+        for id in pairs(ns.db.auraIds[key] or EMPTY) do
+            add(id)
+        end
+    end
+    table.sort(ordered)
+    return ids, table.concat(ordered, ",")
+end
+
+-- True while the game hides this spell's aura from addons.
+function Sense.Hidden(def)
+    return SpellAuraHidden(def) == true
+end
+
+---------------------------------------------------------------------------
 -- The player's own buffs
 ---------------------------------------------------------------------------
-local function SetKnown(key, present, expires, duration)
+-- instance is the aura instance ID from a direct reading, when there was
+-- one. A cast made while auras are hidden creates a buff whose instance is
+-- not known, so every caller that does not pass one clears it.
+local function SetKnown(key, present, expires, duration, instance)
     local entry = known[key]
     if not entry then
         entry = {}
         known[key] = entry
     end
     entry.present, entry.expires, entry.duration = present, expires or 0, duration or 0
+    entry.seenGone = nil
+    if entry.instance ~= instance then
+        entry.instance, entry.confirmed = instance, nil
+    end
+end
+
+---------------------------------------------------------------------------
+-- Removal check
+--
+-- While the game hides a buff its contents are off limits, but whether it
+-- still exists may not be: the instance noted at the last direct reading
+-- can be asked after. That is how a dispel in the middle of a fight gets
+-- noticed.
+--
+-- The answer "gone" is believed only after the same question has come back
+-- "still there" under the same conditions. If the game answers nothing at
+-- all while auras are hidden, that looks like "gone" too, and trusting it
+-- would raise a false alarm at the start of every fight.
+---------------------------------------------------------------------------
+local removalCheck = "not used yet"
+
+-- true: gone. false: still there. nil: the game will not say.
+local function InstanceGone(unit, instance)
+    local auras = C_UnitAuras
+    local byInstance = auras and auras.GetAuraDataByAuraInstanceID
+    if not byInstance then
+        removalCheck = "not available in this client"
+        return nil
+    end
+    local ok, aura = pcall(byInstance, unit, instance)
+    if not ok then
+        removalCheck = "refused by the game while auras are hidden"
+        return nil
+    end
+    if type(aura) == "table" then
+        return false
+    end
+    -- A second opinion: a duration can only be had for a live instance.
+    if auras.GetAuraDuration then
+        local okDuration, duration = pcall(auras.GetAuraDuration, unit, instance)
+        if okDuration and type(duration) ~= "nil" then
+            return false
+        end
+    end
+    return true
 end
 
 -- Returns status, expires, duration, estimated, icon.
@@ -267,8 +378,9 @@ function Sense.PlayerBuff(def)
     if state == "present" then
         local entry = known[def.key]
         local expires, duration = info.expires, info.duration
+        NoteAuraId(def, info.spellId)
         if expires then
-            SetKnown(def.key, true, expires, duration)
+            SetKnown(def.key, true, expires, duration, info.instance)
             if duration and duration > 0 then
                 def.learnedDuration = duration
             end
@@ -286,13 +398,25 @@ function Sense.PlayerBuff(def)
     if not entry then
         return "unknown"
     end
+    if entry.present and entry.instance then
+        local gone = InstanceGone("player", entry.instance)
+        if gone == false then
+            entry.confirmed = true
+            removalCheck = "working"
+        elseif gone and entry.confirmed then
+            entry.present, entry.seenGone = false, true
+        elseif gone then
+            removalCheck = "no answer from the game while auras are hidden"
+        end
+    end
     if entry.present and entry.expires > 0 and entry.expires <= now then
         entry.present = false
     end
     if entry.present then
         return "active", entry.expires, entry.duration, true
     end
-    return "missing", nil, nil, true
+    -- Seen to be removed is an observation; a timer running out is a guess.
+    return "missing", nil, nil, not entry.seenGone
 end
 
 ---------------------------------------------------------------------------
@@ -368,6 +492,7 @@ function Sense.TargetDebuff(def)
     local now = GetTime()
     if state == "present" then
         local expires, duration = info.expires, info.duration
+        NoteAuraId(def, info.spellId)
         if expires and expires > 0 then
             RecordDebuff(def, expires, duration or 0)
             if duration and duration > 0 then
@@ -693,6 +818,7 @@ local lastPrune = 0
 function Sense.Update()
     if needResolve then
         ResolveSpells()
+        ns:Fire("AURA_IDS_CHANGED")
     end
     for key in pairs(hiddenCache) do
         hiddenCache[key] = nil
@@ -831,6 +957,9 @@ function Sense.Diagnostics()
     local secrets = C_Secrets
     add("secret restrictions in this client: %s", Describe(secrets and Read(secrets.HasSecretRestrictions)))
     add("auras hidden right now: %s", Describe(secrets and Read(secrets.ShouldAurasBeSecret)))
+    add("removal check for hidden buffs: %s", removalCheck)
+    local logRestricted = C_CombatLog and Read(C_CombatLog.IsCombatLogRestricted)
+    add("combat log open to addons right now: %s", logRestricted == nil and "n/a" or tostring(not logRestricted))
     local ctx = Sense.ctx
     add("combat %s, instance %s, grouped %s, target %s (%s)", tostring(ctx.combat), tostring(ctx.instanceType),
         tostring(ctx.grouped), tostring(ctx.hasTarget),

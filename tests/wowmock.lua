@@ -57,8 +57,17 @@ VALID.Frame = set([[
     SetScript GetScript HookScript RegisterEvent RegisterUnitEvent UnregisterEvent UnregisterAllEvents
     CreateTexture CreateFontString CreateMaskTexture SetFrameLevel GetFrameLevel SetFrameStrata
     SetToplevel EnableMouse SetMovable SetClampedToScreen RegisterForDrag StartMoving
-    StopMovingOrSizing SetID
+    StopMovingOrSizing SetID SetClipsChildren
 ]], REGION)
+-- Blizzard_AuraContainer: displays the game fills in by itself.
+VALID.AuraContainer = set([[
+    SetUnit AddAuraSlot AddAuraGroup SetAuraSlotCandidateFilters SetAuraGroupCandidateFilters
+    SetAuraGroupLayout SetAuraGroupEnabled SetAuraSlotEnabled
+]], VALID.Frame)
+VALID.AuraButton = set([[
+    SetIcon SetDurationCooldown SetDurationText SetDurationBar SetSpellName SetApplicationCount
+    AddAuraShownAnimation SetMouseClickEnabled EnableMouseMotion SetHideTooltipInCombat
+]], VALID.Frame)
 VALID.Button = set("Click RegisterForClicks Enable Disable", VALID.Frame)
 VALID.StatusBar = set("SetStatusBarTexture SetStatusBarColor SetMinMaxValues SetValue GetValue", VALID.Frame)
 VALID.Slider = set([[
@@ -226,13 +235,20 @@ function Methods:SetFont(font, size)
     assert(type(font) == "string" and type(size) == "number", "SetFont needs a path and a size")
     self.font = font
 end
+local function owned(object, what)
+    if rawget(object, "engineOwned") then
+        error(what .. " on a region that was handed to the aura container", 3)
+    end
+end
+
 function Methods:SetText(text)
+    owned(self, "SetText")
     assert(self.font, "SetText before SetFont")
     assert(text == nil or type(text) == "string" or type(text) == "number", "SetText needs a string")
     self.text = text and tostring(text) or ""
 end
 function Methods:GetText() return self.text end
-function Methods:SetTexture(texture) self.texture = texture end
+function Methods:SetTexture(texture) owned(self, "SetTexture"); self.texture = texture end
 function Methods:GetTexture() return self.texture end
 function Methods:SetDesaturated(on) self.desaturated = on and true or false end
 function Methods:IsDesaturated() return self.desaturated == true end
@@ -244,8 +260,9 @@ function Methods:SetColorTexture(r, g, b)
     assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "SetColorTexture needs numbers")
     self.color = { r, g, b }
 end
-function Methods:SetMinMaxValues(low, high) self.minValue, self.maxValue = low, high end
+function Methods:SetMinMaxValues(low, high) owned(self, "SetMinMaxValues"); self.minValue, self.maxValue = low, high end
 function Methods:SetValue(value)
+    owned(self, "SetValue")
     self.value = value
     if self.kind == "Slider" then
         local handler = self.scripts.OnValueChanged
@@ -254,10 +271,91 @@ function Methods:SetValue(value)
 end
 function Methods:GetValue() return self.value end
 function Methods:SetCooldown(start, duration)
+    owned(self, "SetCooldown")
     assert(type(start) == "number" and type(duration) == "number", "SetCooldown needs numbers")
     self.cooldown = { start, duration }
 end
-function Methods:Clear() self.cooldown = nil end
+function Methods:Clear() owned(self, "Clear"); self.cooldown = nil end
+
+-- Aura container ----------------------------------------------------------
+local function isInside(object, ancestor)
+    while object do
+        if object == ancestor then return true end
+        object = rawget(object, "parent")
+    end
+    return false
+end
+
+local function newAuraButton(container, initializeFrame)
+    local button = setmetatable({
+        kind = "AuraButton", parent = container, shown = false, scripts = {},
+        alpha = 1, scale = 1, width = 0, height = 0, level = container.level + 1, points = {},
+    }, getmetatable(container))
+    Mock.frames[#Mock.frames + 1] = button
+    if initializeFrame then
+        initializeFrame(button)
+    end
+    return button
+end
+
+local function checkFilters(filter, options)
+    assert(type(filter) == "string" and (filter:find("HELPFUL", 1, true) or filter:find("HARMFUL", 1, true)),
+        "bad aura filter string")
+    assert(type(options) == "table", "options must be a table")
+    local filters = options.candidateFilters
+    assert(type(filters) == "table" and type(filters.includeSpellIDs) == "table", "candidateFilters.includeSpellIDs must be a table")
+    for id, value in pairs(filters.includeSpellIDs) do
+        assert(type(id) == "number" and value == true, "includeSpellIDs is a map of spell ID to true")
+    end
+    return filters.includeSpellIDs
+end
+
+function Methods:SetUnit(unit)
+    assert(unit == "player" or unit == "target" or unit == "pet", "unsupported unit for an aura container")
+    self.unit = unit
+end
+
+function Methods:AddAuraSlot(key, filter, options)
+    assert(type(key) == "string" and key ~= "", "slot key must be a non-empty string")
+    local ids = checkFilters(filter, options)
+    self.slots = rawget(self, "slots") or {}
+    assert(not self.slots[key], "aura slot already exists")
+    local button = newAuraButton(self, options.initializeFrame)
+    self.slots[key] = { filter = filter, ids = ids, button = button }
+    Mock.UpdateContainers()
+    return button
+end
+
+function Methods:AddAuraGroup(key, filter, options)
+    assert(type(key) == "string" and key ~= "", "group key must be a non-empty string")
+    local ids = checkFilters(filter, options)
+    assert(options.maxFrameCount == 1, "the mock supports groups of one frame")
+    assert(type(options.layout) == "table" and type(options.layout.elementWidth) == "number"
+        and type(options.layout.elementHeight) == "number", "group layout needs element sizes")
+    self.groups = rawget(self, "groups") or {}
+    assert(not self.groups[key], "aura group already exists")
+    newAuraButton(self, options.initializeFrame)
+    self.groups[key] = { filter = filter, ids = ids, elementWidth = options.layout.elementWidth }
+    Mock.UpdateContainers()
+end
+
+-- A region given to a button must live inside it; afterwards it is the game's.
+local function handOver(button, region, kind)
+    assert(type(region) == "table" and rawget(region, "kind") == kind, "expected a " .. kind)
+    assert(isInside(region, button), kind .. " must be inside the aura button")
+    region.engineOwned = true
+end
+function Methods:SetIcon(texture) handOver(self, texture, "Texture") end
+function Methods:SetDurationCooldown(cooldown) handOver(self, cooldown, "Cooldown") end
+function Methods:SetDurationText(fontString) handOver(self, fontString, "FontString") end
+function Methods:SetSpellName(fontString) handOver(self, fontString, "FontString") end
+function Methods:SetDurationBar(statusBar, options)
+    assert(options == nil or type(options) == "table", "bar options must be a table or nil")
+    handOver(self, statusBar, "StatusBar")
+end
+function Methods:AddAuraShownAnimation(group)
+    assert(type(group) == "table" and rawget(group, "kind") == "AnimationGroup", "expected an animation group")
+end
 function Methods:StartMoving() self.moving = true end
 function Methods:StopMovingOrSizing() self.moving = false end
 function Methods:Click()
@@ -265,12 +363,21 @@ function Methods:Click()
     if handler then handler(self, "LeftButton") end
 end
 
-local TEMPLATES = { CooldownFrameTemplate = true }
+local TEMPLATES = {
+    CooldownFrameTemplate = true, CustomAuraContainerTemplate = true,
+    DisableUntrustedLayoutScriptsTemplate = true,
+}
 
 local function CreateFrame(kind, name, parent, template)
     assert(VALID[kind], "unknown frame type " .. tostring(kind))
     if template and not TEMPLATES[template] then
         error("unknown template " .. tostring(template), 2)
+    end
+    if kind == "AuraContainer" then
+        if not Mock.world.auraContainer then
+            error("unknown frame type AuraContainer", 2)
+        end
+        assert(template == "CustomAuraContainerTemplate", "an addon's aura container needs the custom template")
     end
     local frame = NewObject(kind, parent, name)
     Mock.frames[#Mock.frames + 1] = frame
@@ -298,6 +405,13 @@ local function NewWorld()
         restricted = false,     -- addon restrictions active: aura data is hidden
         hideIdentity = false,   -- enemy GUIDs are secret
         neverSecret = {},       -- spell IDs whose aura stays readable
+        -- What asking after one aura instance does while auras are hidden.
+        -- Nobody has confirmed which of these the real client does:
+        --   "errors"  the call raises
+        --   "blind"   the call returns nothing, whether or not the aura is there
+        --   "works"   an opaque aura while it exists, nothing once it is gone
+        instanceLookup = "errors",
+        auraContainer = false,  -- the client offers Blizzard_AuraContainer to addons
         combat = false, dead = false, mounted = false, taxi = false, resting = false, grouped = false,
         instanceType = "none",
         spellNames = {}, knownSpells = {}, castTimes = {},
@@ -445,11 +559,37 @@ local function install()
                         name = aura.name, spellId = aura.spellId, icon = 136000 + aura.spellId % 1000,
                         expirationTime = aura.expirationTime, duration = aura.duration,
                         applications = 0, sourceUnit = aura.mine and "player" or nil,
+                        auraInstanceID = aura.instance,
                     }
                 end
             end
             return nil
         end,
+        GetAuraDataByAuraInstanceID = function(unit, instance)
+            assert(type(unit) == "string" and type(instance) == "number", "bad arguments to GetAuraDataByAuraInstanceID")
+            local found
+            for _, aura in ipairs(unitAuras(unit)) do
+                if aura.instance == instance then found = aura end
+            end
+            if world.restricted then
+                if world.instanceLookup == "errors" then error("aura data is restricted") end
+                if world.instanceLookup == "blind" then return nil end
+                return found and Mock.Secret(found) or nil
+            end
+            return found and { name = found.name, spellId = found.spellId, auraInstanceID = found.instance } or nil
+        end,
+        GetAuraDuration = function(unit, instance)
+            assert(type(unit) == "string" and type(instance) == "number", "bad arguments to GetAuraDuration")
+            if world.restricted and world.instanceLookup == "errors" then error("aura data is restricted") end
+            if world.restricted and world.instanceLookup == "blind" then return nil end
+            for _, aura in ipairs(unitAuras(unit)) do
+                if aura.instance == instance then return { duration = true } end
+            end
+            return nil
+        end,
+    }
+    _G.C_CombatLog = {
+        IsCombatLogRestricted = function() return world.restricted end,
     }
 
     _G.C_Container = {
@@ -498,6 +638,61 @@ function Mock.Reset()
     })
 end
 
+-- What the game does on its own: shows a slot's button while a matching
+-- aura is on the unit, and sizes a container with a group to one pixel
+-- while there is none. Hidden auras make no difference to it.
+local function matchingAura(unit, filter, ids)
+    local world = Mock.world
+    if unit == "target" and not world.target then
+        return nil
+    end
+    local harmful = filter:find("HARMFUL", 1, true) ~= nil
+    local mineOnly = filter:find("PLAYER", 1, true) ~= nil
+    for _, aura in ipairs(unitAuras(unit)) do
+        local live = aura.expirationTime == 0 or aura.expirationTime > Mock.time
+        if live and ids[aura.spellId] and (aura.harmful == true) == harmful and (not mineOnly or aura.mine) then
+            return aura
+        end
+    end
+    return nil
+end
+
+function Mock.UpdateContainers()
+    for index = 1, #Mock.frames do
+        local frame = Mock.frames[index]
+        if frame.kind == "AuraContainer" and rawget(frame, "unit") then
+            for _, slot in pairs(rawget(frame, "slots") or {}) do
+                slot.button.shown = matchingAura(frame.unit, slot.filter, slot.ids) ~= nil
+            end
+            for _, group in pairs(rawget(frame, "groups") or {}) do
+                frame.width = matchingAura(frame.unit, group.filter, group.ids) and group.elementWidth or 1
+            end
+        end
+    end
+end
+
+-- What a player would see of one game-drawn display: "found" (the aura's
+-- icon and timer), "missing" (the reminder inside the clip), "nothing", or
+-- nil when the display is not on screen at all.
+function Mock.Drawn(region)
+    if not region or not Methods.IsVisible(region) then
+        return nil
+    end
+    for index = 1, #Mock.frames do
+        local frame = Mock.frames[index]
+        if frame.kind == "AuraContainer" and isInside(frame, region) then
+            for _, slot in pairs(rawget(frame, "slots") or {}) do
+                if slot.button.shown then return "found" end
+            end
+            if rawget(frame, "groups") and next(frame.groups) and frame.width == 1 then
+                return "missing"
+            end
+            return "nothing"
+        end
+    end
+    return nil
+end
+
 function Mock.Fire(event, ...)
     local listeners = Mock.registered[event]
     if not listeners then
@@ -527,6 +722,7 @@ function Mock.Advance(seconds, step)
         local delta = math.min(step, remaining)
         remaining = remaining - delta
         Mock.time = Mock.time + delta
+        Mock.UpdateContainers()
         for index = 1, #Mock.frames do
             local frame = Mock.frames[index]
             local handler = frame.scripts.OnUpdate
@@ -542,7 +738,9 @@ function Mock.AddAura(unit, spellId, options)
     local name = assert(Mock.world.spellNames[spellId], "no name for spell " .. tostring(spellId))
     Mock.RemoveAura(unit, name)
     local duration = options.duration or 0
+    Mock.nextInstance = (Mock.nextInstance or 100) + 1
     table.insert(unitAuras(unit), {
+        instance = Mock.nextInstance,
         name = name, spellId = spellId, duration = duration,
         expirationTime = duration > 0 and (Mock.time + duration) or 0,
         harmful = options.harmful == true, mine = options.mine ~= false,
