@@ -8,7 +8,7 @@ local _, ns = ...
 local Setup = { rows = {} }
 ns.Setup = Setup
 
-local WIDTH, ROW_HEIGHT, ROWS_TOP = 380, 50, 104
+local WIDTH, ROWS_TOP, PAD, ROW_GAP = 470, 112, 24, 4
 local frame
 local waitingForCombat = false
 
@@ -40,78 +40,68 @@ local function SeedStarterSet()
 end
 
 local function Sync()
-    local r, g, b = ns.Controls.Accent()
-    ns.ColorBorder(frame.edges, r, g, b, 0.7)
-    frame.title:SetTextColor(r, g, b)
+    local r, g, b = ns.Kit.Accent()
+    frame.eyebrow:SetTextColor(r, g, b, 1)
+    frame.rule:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.7), CreateColor(r, g, b, 0))
     for _, row in pairs(Setup.rows) do
         row.Sync()
     end
+    Setup.done.Sync()
+    Setup.more.Sync()
 end
 
 local function Build()
-    local Controls = ns.Controls
-    frame = CreateFrame("Frame", "FelwatchSetup", UIParent)
-    frame:SetSize(WIDTH, ROWS_TOP + #ns.Modules * ROW_HEIGHT + 56)
+    local Kit, C = ns.Kit, ns.Kit.C
+    frame = Kit.Window("FelwatchSetup", WIDTH, 400)
     -- Off to the left, so the samples in the middle of the screen stay visible.
     frame:SetPoint("LEFT", UIParent, "LEFT", 20, 0)
-    frame:SetFrameStrata("DIALOG")
-    frame:SetToplevel(true)
-    frame:EnableMouse(true)
-    frame:SetMovable(true)
-    frame:SetClampedToScreen(true)
-    frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
-    frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-    frame:Hide()
+    frame.close:SetScript("OnClick", function() Setup.Close() end)
 
-    local back = frame:CreateTexture(nil, "BACKGROUND")
-    back:SetAllPoints()
-    back:SetColorTexture(0.045, 0.045, 0.055, 0.97)
-    frame.edges = ns.AddBorder(frame, 1, 1, 1, 0.7)
+    frame.eyebrow = Kit.Text(frame, 11, "bold")
+    frame.eyebrow:SetPoint("TOPLEFT", PAD, -22)
+    frame.eyebrow:SetText("QUICK SETUP")
+    local title = Kit.Text(frame, 28, "heading", C.text)
+    title:SetPoint("TOPLEFT", PAD, -38)
+    title:SetText("WELCOME TO FELWATCH")
+    local intro = Kit.Text(frame, 12, "regular", C.dim)
+    intro:SetPoint("TOPLEFT", PAD, -74)
+    intro:SetWidth(WIDTH - PAD * 2)
+    intro:SetText("Choose what you want on screen. Each choice shows a sample right away, and all of it can be changed later.")
+    frame.rule = Kit.Shape(frame, ns.Media.flat, "ARTWORK", 0)
+    frame.rule:SetPoint("TOPLEFT", PAD, -ROWS_TOP + 10)
+    frame.rule:SetSize(WIDTH - PAD * 2, 1)
 
-    frame.title = Controls.Text(frame, 18)
-    frame.title:SetPoint("TOPLEFT", 18, -16)
-    frame.title:SetText("Welcome to Felwatch")
-
-    local intro = Controls.Text(frame, 12, 0.78, 0.78, 0.8)
-    intro:SetPoint("TOPLEFT", 18, -44)
-    intro:SetWidth(WIDTH - 36)
-    intro:SetText("Choose what you want on screen. A sample of each choice shows right away, and you can change all of it later.")
-
-    local close = Controls.Arrow(frame, "x")
-    close:SetPoint("TOPRIGHT", -10, -10)
-    close:SetScript("OnClick", function() Setup.Close() end)
-
-    for index, module in ipairs(ns.Modules) do
-        local check = Controls.Check(frame, module.title, function()
+    -- Rows as tall as their wrapped descriptions; the window fits them.
+    local y = ROWS_TOP
+    for _, module in ipairs(ns.Modules) do
+        local row = Kit.Toggle(frame, module.title, function()
             return ModuleOn(module)
         end, function(value)
             SetModule(module, value)
-        end)
-        check:SetWidth(WIDTH - 36)
-        check:SetPoint("TOPLEFT", 18, -ROWS_TOP - (index - 1) * ROW_HEIGHT)
-        local text = Controls.Text(frame, 11, 0.62, 0.62, 0.65)
-        text:SetPoint("TOPLEFT", check, "BOTTOMLEFT", 24, -1)
-        text:SetWidth(WIDTH - 60)
-        text:SetText(module.text)
-        Setup.rows[module.id] = check
+        end, { hint = module.text })
+        row:SetPoint("TOPLEFT", PAD, -y)
+        row:SetWidth(WIDTH - PAD * 2)
+        row.Fit(WIDTH - PAD * 2)
+        y = y + row:GetHeight() + ROW_GAP
+        Setup.rows[module.id] = row
     end
+    frame:SetHeight(y + 70)
 
-    Setup.done = Controls.Push(frame, "Done", function() Setup.Close() end, 120)
-    Setup.done:SetPoint("BOTTOMLEFT", 18, 16)
-    Setup.more = Controls.Push(frame, "All options", function()
+    Setup.done = Kit.Button(frame, "Done", function() Setup.Close() end, { width = 130, primary = true })
+    Setup.done:SetPoint("BOTTOMLEFT", PAD, 20)
+    Setup.more = Kit.Button(frame, "All options", function()
         Setup.Close()
         ns.Options.Open()
-    end, 120)
-    Setup.more:SetPoint("LEFT", Setup.done, "RIGHT", 8, 0)
+    end, { width = 130 })
+    Setup.more:SetPoint("LEFT", Setup.done, "RIGHT", 10, 0)
 
-    frame:SetScript("OnShow", function()
+    frame.onShow = function()
         ns.SetPreview("setup", true)
         Sync()
-    end)
-    frame:SetScript("OnHide", function()
+    end
+    frame.onHide = function()
         ns.SetPreview("setup", false)
-    end)
+    end
 
     -- Escape hides the window without finishing: it returns at next login.
     if type(UISpecialFrames) == "table" then
@@ -138,7 +128,7 @@ end
 function Setup.Close()
     if not ns.db.setupDone then
         ns.db.setupDone = true
-        ns.Print("setup saved. |cffffffff/fw unlock|r moves the frames, |cffffffff/fw|r has every option, "
+        ns.Print("setup saved. |cffffffff/fw|r has every option and lets you move the frames, "
             .. "|cffffffff/fw setup|r brings this back.")
     end
     if frame then

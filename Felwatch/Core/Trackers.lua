@@ -262,56 +262,53 @@ function evaluators.shards(state, def)
     end
 end
 
+-- A reminder: shown only while the demon is missing or dead, gone as
+-- soon as one is summoned.
 function evaluators.pet(state, def)
     local summon = FirstKnown(ns.SummonSpells)
     if not summon then
         return
     end
     local pet = Sense.PetState()
-    local ctx = Sense.ctx
-    state.show, state.label = true, def.title
     if pet.exists and not pet.dead then
-        local spell = pet.spell and Spells[pet.spell]
-        state.status, state.icon, state.healthUnit = "ok", spell and spell.icon or summon.icon, "pet"
         return
+    end
+    if not pet.exists then
+        local ctx = Sense.ctx
+        -- Sacrificed on purpose, or put away on a mount or flight path:
+        -- not a problem.
+        if Sense.PlayerBuff(Spells.sacrificeBuff) == "active" or ctx.mounted or ctx.taxi then
+            return
+        end
     end
     local last = Sense.lastSummon and Spells[Sense.lastSummon]
+    state.show, state.status, state.label = true, "missing", def.title
     state.icon = last and last.icon or summon.icon
-    if pet.exists and pet.dead then
-        state.status, state.text = "missing", "Dead"
-        return
-    end
-    if Sense.PlayerBuff(Spells.sacrificeBuff) == "active" then
-        state.status, state.text = "ok", "Sacrificed"
-    elseif ctx.mounted or ctx.taxi then
-        -- Demons are put away on mounts and flight paths; not a problem.
-        state.status = "idle"
-    else
-        state.status, state.text = "missing", "No demon"
-    end
+    state.text = pet.dead and "Dead" or "No demon"
 end
 
 ---------------------------------------------------------------------------
 -- Preview: a fixed sample that shows every look without needing the game
 -- state to cooperate. Used while the frames are unlocked or being styled.
+-- Every tracker has one, so whatever is switched on can be seen.
 ---------------------------------------------------------------------------
 local SAMPLE = {
     armor = { status = "missing", text = "Missing" },
-    soulLink = false,
+    soulLink = { status = "missing", text = "Missing" },
     healthstone = { status = "missing", text = "Create" },
     soulstone = { status = "expiring", span = 90, estimated = true },
-    weaponStone = false,
+    weaponStone = { status = "missing", text = "Apply" },
     corruption = { status = "active", span = 18 },
     immolate = { status = "expiring", span = 15, phase = 5 },
     bane = { status = "missing", text = "Missing" },
     curse = { status = "active", span = 300, estimated = true },
-    siphonLife = false,
+    siphonLife = { status = "active", span = 30, phase = 12 },
     shadowTrance = { status = "active", span = 10 },
     decimation = { status = "active", span = 10, phase = 4 },
-    amplifyCurse = false,
-    felDomination = false,
+    amplifyCurse = { status = "active", span = 30, phase = 9 },
+    felDomination = { status = "active", span = 15, phase = 6 },
     shards = { status = "expiring", count = 2, text = "Low" },
-    pet = { status = "ok", healthUnit = "player" },
+    pet = { status = "missing", text = "No demon" },
 }
 
 local SAMPLE_ICONS = {
@@ -321,6 +318,15 @@ local SAMPLE_ICONS = {
     shadowTrance = "shadowTrance", decimation = "decimation", amplifyCurse = "amplifyCurse",
     felDomination = "felDomination", pet = "summonImp",
 }
+
+-- The icon that stands for a tracker in the options.
+function Trackers.IconFor(def)
+    if def.id == "shards" then
+        return Sense.ShardIcon()
+    end
+    local spell = Spells[SAMPLE_ICONS[def.id] or ""]
+    return spell and spell.icon or "Interface\\Icons\\INV_Misc_QuestionMark"
+end
 
 local function EvaluatePreview(state, def)
     local sample = SAMPLE[def.id]

@@ -2,11 +2,12 @@
 local _, ns = ...
 
 local HELP = {
-    "|cffffffff/fw|r  open the options",
+    "|cffffffff/fw|r  open the options; while open, every frame can be dragged",
     "|cffffffff/fw setup|r  choose which features are on, with samples",
     "|cffffffff/fw unlock|r  show the frames with sample content and drag them",
     "|cffffffff/fw lock|r  lock the frames in place",
     "|cffffffff/fw reset|r  put every frame back where it started",
+    "|cffffffff/fw minimap|r  show or hide the minimap button",
     "|cffffffff/fw debug|r  show what the game lets the addon see right now",
 }
 
@@ -64,6 +65,11 @@ local function Handle(message)
     elseif command == "reset" then
         ns.ResetPositions()
         ns.Print("frame positions reset.")
+    elseif command == "minimap" then
+        local on = not ns.MinimapButton.IsEnabled()
+        ns.MinimapButton.SetEnabled(on)
+        ns:Fire("SETTINGS_CHANGED")
+        ns.Print(on and "minimap button shown." or "minimap button hidden. |cffffffff/fw minimap|r brings it back.")
     elseif command == "debug" or command == "status" then
         PrintDebug()
     else

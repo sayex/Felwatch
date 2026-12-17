@@ -1,278 +1,88 @@
--- Felwatch: the options window. Built from plain frames so it does not
--- depend on any Blizzard template or library.
+-- Felwatch: the options window.
+--
+-- A sidebar on the left (brand, one entry per page, the active profile)
+-- and the page on the right: a title, a line about it, and its settings
+-- in cards over two columns that scroll when they run long. Built from
+-- the parts in UI/Kit.lua.
 local _, ns = ...
+
+local Kit = ns.Kit
+local C = Kit.C
 
 local Options = {}
 ns.Options = Options
 
-local WIDTH, HEIGHT, NAV_WIDTH = 680, 520, 150
-local COLUMN_WIDTH, COLUMN_GAP = 232, 22
+local WIDTH, HEIGHT = 880, 580
+local SIDEBAR, PAD, COLUMN_GAP, CARD_GAP = 200, 28, 16, 14
+local CONTENT_WIDTH = WIDTH - SIDEBAR - PAD * 2
+local COLUMN_WIDTH = (CONTENT_WIDTH - COLUMN_GAP) / 2
+local SCROLL_TOP, SCROLL_BOTTOM = 92, 20
+
 local frame
 local pages, pageOrder, navButtons = {}, {}, {}
 local currentPage
+local sidebarAccent, profileName
 
-local function Accent()
-    local accent = ns.Theme().accent
-    return accent[1], accent[2], accent[3]
+local function SpellIcon(key)
+    local spell = ns.Spells[key]
+    return spell and spell.icon or ns.Media.question
 end
-
-local function Changed()
-    ns:Fire("SETTINGS_CHANGED")
-end
-
-local function NewText(parent, size, r, g, b)
-    local text = parent:CreateFontString(nil, "OVERLAY")
-    ns.SetFont(text, size or 12, false)
-    text:SetTextColor(r or 0.92, g or 0.92, b or 0.92)
-    text:SetJustifyH("LEFT")
-    return text
-end
-
----------------------------------------------------------------------------
--- Controls. Each has a Sync function that shows the current setting.
----------------------------------------------------------------------------
-local function Check(parent, label, get, set)
-    local button = CreateFrame("Button", nil, parent)
-    button:SetSize(COLUMN_WIDTH, 22)
-    local box = CreateFrame("Frame", nil, button)
-    box:SetSize(16, 16)
-    box:SetPoint("LEFT", 0, 0)
-    local fill = box:CreateTexture(nil, "BACKGROUND")
-    fill:SetAllPoints()
-    fill:SetColorTexture(0.11, 0.11, 0.13, 1)
-    local edges = ns.AddBorder(box, 0.35, 0.35, 0.38, 1)
-    local mark = box:CreateTexture(nil, "ARTWORK")
-    mark:SetPoint("TOPLEFT", 3, -3)
-    mark:SetPoint("BOTTOMRIGHT", -3, 3)
-    local text = NewText(button, 12)
-    text:SetPoint("LEFT", box, "RIGHT", 8, 0)
-    text:SetText(label)
-
-    function button.Sync()
-        local r, g, b = Accent()
-        local on = get() and true or false
-        mark:SetColorTexture(r, g, b, 1)
-        mark:SetShown(on)
-        if on then
-            ns.ColorBorder(edges, r, g, b, 1)
-        else
-            ns.ColorBorder(edges, 0.35, 0.35, 0.38, 1)
-        end
-    end
-    button:SetScript("OnClick", function()
-        set(not get())
-        Changed()
-    end)
-    return button
-end
-
-local function Slider(parent, label, minValue, maxValue, step, get, set, format)
-    local holder = CreateFrame("Frame", nil, parent)
-    holder:SetSize(COLUMN_WIDTH, 38)
-    local text = NewText(holder, 12)
-    text:SetPoint("TOPLEFT", 0, 0)
-    text:SetText(label)
-    local valueText = NewText(holder, 12)
-    valueText:SetPoint("TOPRIGHT", 0, 0)
-    valueText:SetJustifyH("RIGHT")
-
-    local slider = CreateFrame("Slider", nil, holder)
-    slider:SetPoint("BOTTOMLEFT", 0, 2)
-    slider:SetPoint("BOTTOMRIGHT", 0, 2)
-    slider:SetHeight(16)
-    slider:SetOrientation("HORIZONTAL")
-    slider:SetMinMaxValues(minValue, maxValue)
-    slider:SetValueStep(step)
-    ns.Try(slider.SetObeyStepOnDrag, slider, true)
-    slider:EnableMouse(true)
-    local track = slider:CreateTexture(nil, "BACKGROUND")
-    track:SetPoint("LEFT", 0, 0)
-    track:SetPoint("RIGHT", 0, 0)
-    track:SetHeight(4)
-    track:SetColorTexture(0.18, 0.18, 0.2, 1)
-    local thumb = slider:CreateTexture(nil, "OVERLAY")
-    thumb:SetSize(8, 16)
-    slider:SetThumbTexture(thumb)
-
-    local function Show(value)
-        valueText:SetText(format and format(value) or tostring(value))
-    end
-    local syncing = false
-    function holder.Sync()
-        local r, g, b = Accent()
-        thumb:SetColorTexture(r, g, b, 1)
-        valueText:SetTextColor(r, g, b)
-        syncing = true
-        slider:SetValue(get())
-        syncing = false
-        Show(get())
-    end
-    slider:SetScript("OnValueChanged", function(_, value)
-        if syncing then
-            return
-        end
-        value = math.floor(value / step + 0.5) * step
-        Show(value)
-        if math.abs(value - get()) > step / 1000 then
-            set(value)
-            Changed()
-        end
-    end)
-    return holder
-end
-
-local function ArrowButton(parent, glyph)
-    local button = CreateFrame("Button", nil, parent)
-    button:SetSize(22, 22)
-    local fill = button:CreateTexture(nil, "BACKGROUND")
-    fill:SetAllPoints()
-    fill:SetColorTexture(0.14, 0.14, 0.16, 1)
-    local text = NewText(button, 13)
-    text:SetPoint("CENTER", 0, 0)
-    text:SetText(glyph)
-    button.text = text
-    return button
-end
-
--- A setting with a handful of named values: arrows step through them.
--- choices is a list of { value, label }, or a function returning one.
-local function Choice(parent, label, choices, get, set)
-    local holder = CreateFrame("Frame", nil, parent)
-    holder:SetSize(COLUMN_WIDTH, 44)
-    local text = NewText(holder, 12)
-    text:SetPoint("TOPLEFT", 0, 0)
-    text:SetText(label)
-
-    local previous = ArrowButton(holder, "<")
-    previous:SetPoint("BOTTOMLEFT", 0, 0)
-    local following = ArrowButton(holder, ">")
-    following:SetPoint("BOTTOMRIGHT", 0, 0)
-    local middle = CreateFrame("Button", nil, holder)
-    middle:SetPoint("BOTTOMLEFT", previous, "BOTTOMRIGHT", 2, 0)
-    middle:SetPoint("BOTTOMRIGHT", following, "BOTTOMLEFT", -2, 0)
-    middle:SetHeight(22)
-    local fill = middle:CreateTexture(nil, "BACKGROUND")
-    fill:SetAllPoints()
-    fill:SetColorTexture(0.11, 0.11, 0.13, 1)
-    local current = NewText(middle, 12)
-    current:SetPoint("CENTER", 0, 0)
-
-    local function List()
-        if type(choices) == "function" then
-            return choices()
-        end
-        return choices
-    end
-    local function IndexOf(list)
-        local value = get()
-        for index, choice in ipairs(list) do
-            if choice[1] == value then
-                return index
-            end
-        end
-        return 1
-    end
-    local function Step(delta)
-        local list = List()
-        if #list == 0 then
-            return
-        end
-        local index = (IndexOf(list) - 1 + delta) % #list + 1
-        set(list[index][1])
-        Changed()
-    end
-    previous:SetScript("OnClick", function() Step(-1) end)
-    following:SetScript("OnClick", function() Step(1) end)
-    middle:SetScript("OnClick", function() Step(1) end)
-
-    function holder.Sync()
-        local r, g, b = Accent()
-        local list = List()
-        local choice = list[IndexOf(list)]
-        current:SetText(choice and choice[2] or "")
-        current:SetTextColor(r, g, b)
-        previous.text:SetTextColor(r, g, b)
-        following.text:SetTextColor(r, g, b)
-    end
-    return holder
-end
-
-local function Push(parent, label, onClick, width)
-    local button = CreateFrame("Button", nil, parent)
-    button:SetSize(width or 150, 24)
-    local fill = button:CreateTexture(nil, "BACKGROUND")
-    fill:SetAllPoints()
-    fill:SetColorTexture(0.14, 0.14, 0.16, 1)
-    local edges = ns.AddBorder(button, 0.35, 0.35, 0.38, 1)
-    local text = NewText(button, 12)
-    text:SetPoint("CENTER", 0, 0)
-    text:SetText(label)
-    button:SetScript("OnEnter", function()
-        local r, g, b = Accent()
-        ns.ColorBorder(edges, r, g, b, 1)
-    end)
-    button:SetScript("OnLeave", function()
-        ns.ColorBorder(edges, 0.35, 0.35, 0.38, 1)
-    end)
-    button:SetScript("OnClick", onClick)
-    return button
-end
-
-local function Heading(parent, label)
-    local holder = CreateFrame("Frame", nil, parent)
-    holder:SetSize(COLUMN_WIDTH, 18)
-    local text = NewText(holder, 11)
-    text:SetPoint("BOTTOMLEFT", 0, 2)
-    text:SetText(label:upper())
-    function holder.Sync()
-        text:SetTextColor(Accent())
-    end
-    return holder
-end
-
--- The quick setup window is built from the same parts.
-ns.Controls = { Text = NewText, Check = Check, Push = Push, Arrow = ArrowButton, Accent = Accent }
 
 ---------------------------------------------------------------------------
 -- Pages
 ---------------------------------------------------------------------------
-local function NewPage(id, title, hint)
-    local page = CreateFrame("Frame", nil, frame.content)
-    page:SetAllPoints()
+local function NewPage(id, title, description, icon)
+    local page = CreateFrame("Frame", nil, frame)
+    page:SetPoint("TOPLEFT", SIDEBAR + PAD, 0)
+    page:SetSize(CONTENT_WIDTH, HEIGHT)
     page:Hide()
-    page.controls = {}
-    page.cursor = { -54, -54 }
 
-    local heading = NewText(page, 18)
-    heading:SetPoint("TOPLEFT", 0, 0)
-    heading:SetText(title)
-    page.heading = heading
-    if hint then
-        local hintText = NewText(page, 11, 0.62, 0.62, 0.65)
-        hintText:SetPoint("TOPLEFT", 0, -24)
-        hintText:SetWidth(COLUMN_WIDTH * 2 + COLUMN_GAP)
-        hintText:SetText(hint)
+    local heading = Kit.Text(page, 26, "heading", C.text)
+    heading:SetPoint("TOPLEFT", 0, -24)
+    heading:SetText(title:upper())
+    local about = Kit.Text(page, 12, "regular", C.dim)
+    about:SetPoint("TOPLEFT", 0, -60)
+    about:SetWidth(CONTENT_WIDTH - 40)
+    about:SetWordWrap(false)
+    about:SetText(description)
+
+    page.scroll = Kit.Scroll(page, CONTENT_WIDTH, HEIGHT - SCROLL_TOP - SCROLL_BOTTOM)
+    page.scroll:SetPoint("TOPLEFT", 0, -SCROLL_TOP)
+    page.columns = { {}, {} }
+    page.cards = {}
+
+    -- A card in one of the two columns.
+    function page:Card(cardTitle, column)
+        local card = Kit.Card(self.scroll.child, cardTitle, COLUMN_WIDTH)
+        local list = self.columns[column]
+        list[#list + 1] = card
+        self.cards[#self.cards + 1] = card
+        return card
     end
 
-    function page:Add(control, column)
-        column = column or 1
-        control:SetPoint("TOPLEFT", self, "TOPLEFT", (column - 1) * (COLUMN_WIDTH + COLUMN_GAP), self.cursor[column])
-        self.cursor[column] = self.cursor[column] - control:GetHeight() - 10
-        if control.Sync then
-            self.controls[#self.controls + 1] = control
+    -- Stacks the cards of each column; the scroll area takes the taller.
+    function page:Layout()
+        local tallest = 0
+        for column, list in ipairs(self.columns) do
+            local y = 0
+            for _, card in ipairs(list) do
+                card:ClearAllPoints()
+                card:SetPoint("TOPLEFT", self.scroll.child, "TOPLEFT", (column - 1) * (COLUMN_WIDTH + COLUMN_GAP), -y)
+                y = y + card:GetHeight() + CARD_GAP
+            end
+            tallest = math.max(tallest, y - CARD_GAP)
         end
-        return control
+        self.scroll.SetContentHeight(tallest + 4)
     end
 
     function page:Sync()
-        self.heading:SetTextColor(Accent())
-        for _, control in ipairs(self.controls) do
-            control.Sync()
+        for _, card in ipairs(self.cards) do
+            card:Sync()
         end
     end
 
     pages[id] = page
-    pageOrder[#pageOrder + 1] = { id = id, title = title }
+    pageOrder[#pageOrder + 1] = { id = id, title = title, icon = icon }
     return page
 end
 
@@ -288,227 +98,284 @@ local function Seconds(value)
 end
 
 local function BuildGeneral()
-    local page = NewPage("general", "General", "Type /fw unlock to move the frames, /fw lock when you are done.")
+    local page = NewPage("general", "General", "How Felwatch looks and behaves everywhere.",
+        "Interface\\Icons\\INV_Misc_Gear_01")
     local cfg = function() return ns.cfg end
 
-    page:Add(Heading(page, "Frames"))
-    page:Add(Check(page, "Lock frames in place", function() return cfg().locked end, function(value)
+    local frames = page:Card("Frames", 1)
+    frames:Add(Kit.Toggle(frames, "Lock frames once closed", function() return cfg().locked end, function(value)
         ns.cfg.locked = value
-    end))
-    page:Add(Check(page, "Show sample trackers", function() return ns.GetPreview("options") end, function(value)
+    end, { hint = "While this window is open you can always drag them." }))
+    frames:Add(Kit.Toggle(frames, "Show sample trackers", function() return ns.GetPreview("options") end, function(value)
         ns.SetPreview("options", value)
+    end, { hint = "Fill the frames with examples while you style them." }))
+    frames:Add(Kit.Toggle(frames, "Minimap button", function() return ns.MinimapButton.IsEnabled() end, function(value)
+        ns.MinimapButton.SetEnabled(value)
     end))
+    frames:Add(Kit.Slider(frames, "Overall scale", 0.5, 2, 0.05, function() return cfg().scale end, function(value)
+        ns.cfg.scale = value
+    end, Percent), 10)
+    frames:Add(Kit.ButtonRow(frames, {
+        { "Reset positions", function() ns.ResetPositions() end },
+        { "Quick setup", function() ns.Setup.Open() end },
+    }))
+
+    local look = page:Card("Look", 1)
     local themes = {}
     for _, key in ipairs(ns.ThemeOrder) do
-        themes[#themes + 1] = { key, ns.Themes[key].name }
+        local theme = ns.Themes[key]
+        themes[#themes + 1] = { key, theme.name, theme.accent[1], theme.accent[2], theme.accent[3] }
     end
-    page:Add(Choice(page, "Colour theme", themes, function() return cfg().theme end, function(value)
+    look:Add(Kit.Swatches(look, "Colour theme", themes, function() return cfg().theme end, function(value)
         ns.cfg.theme = value
     end))
-    page:Add(Slider(page, "Overall scale", 0.5, 2, 0.05, function() return cfg().scale end, function(value)
-        ns.cfg.scale = value
-    end, Percent))
-    page:Add(Push(page, "Reset positions", function() ns.ResetPositions() end))
-    page:Add(Push(page, "Quick setup", function() ns.Setup.Open() end))
 
-    page:Add(Heading(page, "Behaviour"), 2)
-    page:Add(Check(page, "Sound on proc alerts", function() return cfg().sound end, function(value)
+    local behaviour = page:Card("Behaviour", 2)
+    behaviour:Add(Kit.Toggle(behaviour, "Sound on proc alerts", function() return cfg().sound end, function(value)
         ns.cfg.sound = value
-    end), 2)
-    page:Add(Check(page, "Hide reminders while resting", function() return cfg().hideResting end, function(value)
-        ns.cfg.hideResting = value
-    end), 2)
-    page:Add(Check(page, "Target trackers only in combat", function() return cfg().targetCombatOnly end, function(value)
-        ns.cfg.targetCombatOnly = value
-    end), 2)
-    page:Add(Slider(page, "Buff counts as running out at", 30, 600, 30, function() return cfg().expiringBuff end,
-        function(value) ns.cfg.expiringBuff = value end, Seconds), 2)
-    page:Add(Slider(page, "Target effect running out at", 1, 10, 0.5, function() return cfg().expiringDot end,
-        function(value) ns.cfg.expiringDot = value end, Seconds), 2)
-    page:Add(Slider(page, "Warn at this many Soul Shards", 0, 10, 1, function() return cfg().shardWarn end,
-        function(value) ns.cfg.shardWarn = value end), 2)
-    page:Add(Choice(page, "Remind me to use a Soulstone", {
+    end))
+    behaviour:Add(Kit.Toggle(behaviour, "Hide reminders while resting", function() return cfg().hideResting end,
+        function(value) ns.cfg.hideResting = value end, { hint = "In cities and inns, out of combat." }))
+    behaviour:Add(Kit.Toggle(behaviour, "Target trackers only in combat", function() return cfg().targetCombatOnly end,
+        function(value) ns.cfg.targetCombatOnly = value end))
+    behaviour:Add(Kit.Slider(behaviour, "Buff counts as running out at", 30, 600, 30,
+        function() return cfg().expiringBuff end, function(value) ns.cfg.expiringBuff = value end, Seconds), 8)
+    behaviour:Add(Kit.Slider(behaviour, "Target effect running out at", 1, 10, 0.5,
+        function() return cfg().expiringDot end, function(value) ns.cfg.expiringDot = value end, Seconds), 8)
+    behaviour:Add(Kit.Slider(behaviour, "Warn at this many Soul Shards", 0, 10, 1,
+        function() return cfg().shardWarn end, function(value) ns.cfg.shardWarn = value end), 8)
+    behaviour:Add(Kit.Segmented(behaviour, "Remind me to use a Soulstone", {
         { "never", "Never" }, { "group", "In a group" }, { "always", "Always" },
-    }, function() return cfg().soulstoneApply end, function(value) ns.cfg.soulstoneApply = value end), 2)
+    }, function() return cfg().soulstoneApply end, function(value) ns.cfg.soulstoneApply = value end))
+
+    page:Layout()
 end
 
 local STYLE_CHOICES = { { "icons", "Icons" }, { "orbs", "Orbs" }, { "bars", "Bars" }, { "text", "Text" } }
-local SHOW_CHOICES = { { "always", "Always" }, { "combat", "In combat" }, { "nocombat", "Out of combat" } }
+local SHOW_CHOICES = { { "always", "Always" }, { "combat", "Combat" }, { "nocombat", "No combat" } }
 local GROW_CHOICES = {
-    { "CENTER", "Centred row" }, { "RIGHT", "To the right" }, { "LEFT", "To the left" },
-    { "DOWN", "Downward" }, { "UP", "Upward" },
+    { "CENTER", "Centre" }, { "RIGHT", "Right" }, { "LEFT", "Left" }, { "DOWN", "Down" }, { "UP", "Up" },
 }
+local GROUP_ICONS = { reminders = "demonArmor", target = "corruption", procs = "shadowTrance" }
 
 local function BuildGroup(id)
     local info = ns.GroupInfo[id]
-    local page = NewPage(id, info.title, info.hint)
+    local icon = id == "status" and ns.Sense.ShardIcon() or SpellIcon(GROUP_ICONS[id])
+    local page = NewPage(id, info.title, info.hint, icon)
     local cfg = function() return ns.cfg.groups[id] end
 
-    page:Add(Heading(page, "Display"))
-    page:Add(Check(page, "Enabled", function() return cfg().enabled end, function(value) cfg().enabled = value end))
-    page:Add(Choice(page, "Style", STYLE_CHOICES, function() return cfg().style end, function(value)
+    local display = page:Card("Display", 1)
+    display:Add(Kit.Toggle(display, "Enabled", function() return cfg().enabled end, function(value)
+        cfg().enabled = value
+    end))
+    display:Add(Kit.Segmented(display, "Style", STYLE_CHOICES, function() return cfg().style end, function(value)
         cfg().style = value
-    end))
-    page:Add(Choice(page, "Show", SHOW_CHOICES, function() return cfg().show end, function(value)
+    end), 8)
+    display:Add(Kit.Segmented(display, "Show", SHOW_CHOICES, function() return cfg().show end, function(value)
         cfg().show = value
-    end))
-    page:Add(Choice(page, "Grow direction", GROW_CHOICES, function() return cfg().grow end, function(value)
+    end), 8)
+    display:Add(Kit.Segmented(display, "Grow", GROW_CHOICES, function() return cfg().grow end, function(value)
         cfg().grow = value
+    end), 8)
+    display:Add(Kit.Toggle(display, "Captions", function() return cfg().labels end, function(value)
+        cfg().labels = value
     end))
-    page:Add(Check(page, "Captions", function() return cfg().labels end, function(value) cfg().labels = value end))
-    page:Add(Check(page, "Timers", function() return cfg().timers end, function(value) cfg().timers = value end))
+    display:Add(Kit.Toggle(display, "Timers", function() return cfg().timers end, function(value)
+        cfg().timers = value
+    end))
+    -- A proc is never missing, so it has nothing to sparkle for.
+    if id ~= "procs" then
+        display:Add(Kit.Toggle(display, "Sparkle when missing", function() return cfg().sparkle end, function(value)
+            cfg().sparkle = value
+        end))
+    end
 
-    page:Add(Heading(page, "Size"), 2)
-    page:Add(Slider(page, "Size", 16, 96, 2, function() return cfg().size end, function(value)
+    local size = page:Card("Size", 2)
+    size:Add(Kit.Slider(size, "Size", 16, 96, 2, function() return cfg().size end, function(value)
         cfg().size = value
-    end), 2)
-    page:Add(Slider(page, "Width (bars and text)", 100, 320, 10, function() return cfg().width end, function(value)
+    end), 8)
+    size:Add(Kit.Slider(size, "Width (bars and text)", 100, 320, 10, function() return cfg().width end, function(value)
         cfg().width = value
-    end), 2)
-    page:Add(Slider(page, "Spacing", 0, 30, 1, function() return cfg().spacing end, function(value)
+    end), 8)
+    size:Add(Kit.Slider(size, "Spacing", 0, 30, 1, function() return cfg().spacing end, function(value)
         cfg().spacing = value
-    end), 2)
-    page:Add(Slider(page, "Opacity", 0.2, 1, 0.05, function() return cfg().alpha end, function(value)
+    end), 8)
+    size:Add(Kit.Slider(size, "Opacity", 0.2, 1, 0.05, function() return cfg().alpha end, function(value)
         cfg().alpha = value
-    end, Percent), 2)
-end
+    end, Percent))
 
-local function BuildTrackers()
-    local page = NewPage("trackers", "Trackers", "Turn off anything you do not want to hear about.")
-    local columns = { reminders = 1, status = 1, target = 2, procs = 2 }
-    for _, groupId in ipairs({ "reminders", "status", "target", "procs" }) do
-        local column = columns[groupId]
-        page:Add(Heading(page, ns.GroupInfo[groupId].title), column)
-        for _, def in ipairs(ns.TrackerDefs) do
-            if def.group == groupId then
-                local id = def.id
-                page:Add(Check(page, def.title, function() return ns.cfg.trackers[id] ~= false end, function(value)
-                    ns.cfg.trackers[id] = value
-                end), column)
-            end
+    -- One switch per tracker in this group, with its icon.
+    local spells = page:Card(id == "status" and "Trackers" or "Spells", 2)
+    for _, def in ipairs(ns.TrackerDefs) do
+        if def.group == id then
+            local trackerId = def.id
+            spells:Add(Kit.Toggle(spells, def.title, function() return ns.cfg.trackers[trackerId] ~= false end,
+                function(value) ns.cfg.trackers[trackerId] = value end,
+                { icon = function() return ns.Trackers.IconFor(def) end }))
         end
     end
+
+    page:Layout()
 end
 
 local function BuildProfiles()
     local page = NewPage("profiles", "Profiles",
-        "A profile holds every setting and position. Each character remembers which one it uses.")
-    page:Add(Heading(page, "Active profile"))
-    page:Add(Choice(page, "Profile", function()
+        "A profile holds every setting and position. Each character remembers its own.",
+        "Interface\\Icons\\INV_Misc_Note_01")
+    local active = page:Card("Active profile", 1)
+    active:Add(Kit.Dropdown(active, "Profile", function()
         local list = {}
         for _, name in ipairs(ns.ProfileNames()) do
             list[#list + 1] = { name, name }
         end
         return list
-    end, function() return ns.profileName end, function(value) ns.SelectProfile(value) end))
-    page:Add(Push(page, "New (copy of current)", function() ns.NewProfile() end, COLUMN_WIDTH))
-    page:Add(Push(page, "Reset to defaults", function() ns.ResetProfile() end, COLUMN_WIDTH))
-    page:Add(Push(page, "Delete", function() ns.DeleteProfile() end, COLUMN_WIDTH))
+    end, function() return ns.profileName end, function(value) ns.SelectProfile(value) end), 12)
+    active:Add(Kit.Button(active, "New profile (copy of this one)", function() ns.NewProfile() end), 8)
+    active:Add(Kit.ButtonRow(active, {
+        { "Reset to defaults", function() ns.ResetProfile() end },
+        { "Delete", function() ns.DeleteProfile() end, { danger = true } },
+    }))
+
+    local about = page:Card("How profiles work", 2)
+    about:Add(Kit.Note(about, "Switching a profile applies it at once, positions included."))
+    about:Add(Kit.Note(about, "Deleting one moves every character that used it back to Default."))
+    about:Add(Kit.Note(about, "Default itself is reset rather than deleted."))
+    page:Layout()
 end
 
 ---------------------------------------------------------------------------
 -- Window
 ---------------------------------------------------------------------------
-local function SelectPage(id)
+-- The window opens off to the left, so the frames it is used to arrange
+-- are not underneath it. Once dragged, it reopens where it was left; the
+-- place is kept for the account, apart from the profiles.
+local function PlaceWindow()
+    local saved = ns.db.optionsPos
+    frame:ClearAllPoints()
+    if type(saved) == "table" and type(saved.x) == "number" and type(saved.y) == "number" then
+        frame:SetPoint("CENTER", UIParent, "CENTER", saved.x, saved.y)
+    else
+        frame:SetPoint("LEFT", UIParent, "LEFT", 20, 0)
+    end
+end
+
+local function SaveWindowPosition()
+    local centerX, centerY = frame:GetCenter()
+    local parentX, parentY = UIParent:GetCenter()
+    if not (centerX and parentX) then
+        return
+    end
+    local ratio = UIParent:GetEffectiveScale() / frame:GetEffectiveScale()
+    ns.db.optionsPos = {
+        x = math.floor((centerX - parentX * ratio) + 0.5),
+        y = math.floor((centerY - parentY * ratio) + 0.5),
+    }
+    PlaceWindow()
+end
+
+local function SelectPage(id, animate)
+    local changed = currentPage ~= id
     currentPage = id
     for pageId, page in pairs(pages) do
         page:SetShown(pageId == id)
     end
-    local r, g, b = Accent()
     for pageId, button in pairs(navButtons) do
-        local selected = pageId == id
-        button.bar:SetShown(selected)
-        button.bar:SetColorTexture(r, g, b, 1)
-        if selected then
-            button.text:SetTextColor(r, g, b)
-        else
-            button.text:SetTextColor(0.78, 0.78, 0.8)
-        end
+        button.SetSelected(pageId == id)
     end
-    pages[id]:Sync()
+    local page = pages[id]
+    page:Sync()
+    if changed and animate then
+        Kit.Tween(page, 0, 1, 0.16, function(alpha) page:SetAlpha(alpha) end)
+    end
 end
 
 local function Restyle()
     if not frame then
         return
     end
-    local r, g, b = Accent()
-    ns.ColorBorder(frame.edges, r, g, b, 0.7)
-    frame.title:SetTextColor(r, g, b)
-    frame.divider:SetColorTexture(r, g, b, 0.25)
+    local r, g, b = Kit.Accent()
+    sidebarAccent:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.7), CreateColor(r, g, b, 0))
+    profileName:SetText(ns.profileName or "")
+    frame.version:SetTextColor(r, g, b, 0.9)
+    frame.setup.Sync()
+    for _, button in pairs(navButtons) do
+        button.Sync()
+    end
     if currentPage then
         SelectPage(currentPage)
     end
 end
 
+local function BuildSidebar()
+    local side = Kit.Shape(frame, ns.Media.roundLeft8, "BACKGROUND", -6, C.sidebar)
+    side:SetPoint("TOPLEFT", 0, 0)
+    side:SetPoint("BOTTOMLEFT", 0, 0)
+    side:SetWidth(SIDEBAR)
+    local edge = Kit.Shape(frame, ns.Media.flat, "BORDER", 1, C.divider)
+    edge:SetPoint("TOPLEFT", SIDEBAR, -1)
+    edge:SetPoint("BOTTOMLEFT", SIDEBAR, 1)
+    edge:SetWidth(1)
+
+    -- Brand
+    local logo = Kit.Icon(frame, 30)
+    logo:SetPoint("TOPLEFT", 20, -22)
+    logo:SetTexture("Interface\\Icons\\INV_Misc_Gem_Amethyst_02")
+    local name = Kit.Text(frame, 22, "heading", C.text)
+    name:SetPoint("TOPLEFT", logo, "TOPRIGHT", 10, 1)
+    name:SetText("FELWATCH")
+    frame.version = Kit.Text(frame, 11, "bold")
+    frame.version:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 1, -1)
+    frame.version:SetText("v" .. ns.version .. "  ·  Warlock")
+    sidebarAccent = Kit.Shape(frame, ns.Media.flat, "ARTWORK", 0)
+    sidebarAccent:SetPoint("TOPLEFT", 20, -68)
+    sidebarAccent:SetSize(SIDEBAR - 40, 1)
+
+    for index, entry in ipairs(pageOrder) do
+        local button = Kit.NavItem(frame, entry.title, entry.icon, SIDEBAR)
+        button:SetPoint("TOPLEFT", 0, -84 - (index - 1) * 36)
+        button:SetScript("OnClick", function() SelectPage(entry.id, true) end)
+        navButtons[entry.id] = button
+    end
+
+    -- Footer: the active profile and the quick setup.
+    frame.setup = Kit.Button(frame, "Quick setup", function() ns.Setup.Open() end,
+        { width = SIDEBAR - 40, height = 28 })
+    frame.setup:SetPoint("BOTTOMLEFT", 20, 18)
+    local profileLabel = Kit.Text(frame, 10, "bold", C.faint)
+    profileLabel:SetPoint("BOTTOMLEFT", frame.setup, "TOPLEFT", 0, 24)
+    profileLabel:SetText("PROFILE")
+    profileName = Kit.Text(frame, 13, "bold", C.text)
+    profileName:SetPoint("TOPLEFT", profileLabel, "BOTTOMLEFT", 0, -3)
+    profileName:SetWidth(SIDEBAR - 40)
+    profileName:SetWordWrap(false)
+end
+
 local function Build()
-    frame = CreateFrame("Frame", "FelwatchOptions", UIParent)
-    frame:SetSize(WIDTH, HEIGHT)
-    frame:SetPoint("CENTER", 0, 40)
-    frame:SetFrameStrata("DIALOG")
-    frame:SetToplevel(true)
-    frame:EnableMouse(true)
-    frame:SetMovable(true)
-    frame:SetClampedToScreen(true)
-    frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
-    frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-    frame:Hide()
-
-    local back = frame:CreateTexture(nil, "BACKGROUND")
-    back:SetAllPoints()
-    back:SetColorTexture(0.045, 0.045, 0.055, 0.97)
-    frame.edges = ns.AddBorder(frame, 1, 1, 1, 0.7)
-
-    frame.title = NewText(frame, 20)
-    frame.title:SetPoint("TOPLEFT", 18, -14)
-    frame.title:SetText(ns.title)
-    local version = NewText(frame, 11, 0.55, 0.55, 0.58)
-    version:SetPoint("BOTTOMLEFT", frame.title, "BOTTOMRIGHT", 8, 2)
-    version:SetText("v" .. ns.version)
-
-    local close = ArrowButton(frame, "x")
-    close:SetPoint("TOPRIGHT", -10, -10)
-    close:SetScript("OnClick", function() frame:Hide() end)
-
-    frame.divider = frame:CreateTexture(nil, "ARTWORK")
-    frame.divider:SetPoint("TOPLEFT", NAV_WIDTH, -48)
-    frame.divider:SetPoint("BOTTOMLEFT", NAV_WIDTH, 14)
-    frame.divider:SetWidth(1)
-
-    frame.content = CreateFrame("Frame", nil, frame)
-    frame.content:SetPoint("TOPLEFT", NAV_WIDTH + 22, -54)
-    frame.content:SetPoint("BOTTOMRIGHT", -18, 16)
+    frame = Kit.Window("FelwatchOptions", WIDTH, HEIGHT)
+    PlaceWindow()
+    frame:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        SaveWindowPosition()
+    end)
 
     BuildGeneral()
     for _, id in ipairs(ns.GroupOrder) do
         BuildGroup(id)
     end
-    BuildTrackers()
     BuildProfiles()
+    BuildSidebar()
 
-    for index, entry in ipairs(pageOrder) do
-        local button = CreateFrame("Button", nil, frame)
-        button:SetSize(NAV_WIDTH - 12, 26)
-        button:SetPoint("TOPLEFT", 6, -56 - (index - 1) * 28)
-        button.bar = button:CreateTexture(nil, "ARTWORK")
-        button.bar:SetPoint("TOPLEFT", 0, -3)
-        button.bar:SetPoint("BOTTOMLEFT", 0, 3)
-        button.bar:SetWidth(3)
-        button.text = NewText(button, 13)
-        button.text:SetPoint("LEFT", 12, 0)
-        button.text:SetText(entry.title)
-        button:SetScript("OnClick", function() SelectPage(entry.id) end)
-        navButtons[entry.id] = button
-    end
-
-    frame:SetScript("OnShow", function()
+    -- While the window is open every frame carries a sample and an
+    -- outline, and can be dragged.
+    frame.onShow = function()
         ns.SetPreview("options", true)
+        ns.SetArranging("options", true)
         Restyle()
-    end)
-    frame:SetScript("OnHide", function()
+    end
+    frame.onHide = function()
         ns.SetPreview("options", false)
-    end)
+        ns.SetArranging("options", false)
+    end
 
     -- Escape closes the window.
     if type(UISpecialFrames) == "table" then
@@ -558,10 +425,10 @@ local function RegisterWithGame()
         return
     end
     local panel = CreateFrame("Frame")
-    local text = NewText(panel, 13)
+    local text = Kit.Text(panel, 14, "regular", C.text)
     text:SetPoint("TOPLEFT", 16, -16)
     text:SetText("Felwatch has its own options window.")
-    local open = Push(panel, "Open Felwatch options", function() Options.Toggle() end, 200)
+    local open = Kit.Button(panel, "Open Felwatch options", function() Options.Toggle() end, { width = 220 })
     open:SetPoint("TOPLEFT", 16, -44)
     local category = Settings.RegisterCanvasLayoutCategory(panel, ns.title)
     Settings.RegisterAddOnCategory(category)

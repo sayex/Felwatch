@@ -33,6 +33,24 @@ function ns.SetLocked(locked)
 end
 
 ---------------------------------------------------------------------------
+-- Arranging: every group shows a labelled outline and can be dragged.
+-- On while the frames are unlocked and while the options window is open,
+-- each reason tracked on its own like the preview.
+---------------------------------------------------------------------------
+local arrangeReasons = {}
+
+function ns.SetArranging(reason, on)
+    arrangeReasons[reason] = on and true or nil
+    ns.arranging = next(arrangeReasons) ~= nil
+    if UI.started then
+        for _, id in ipairs(ns.GroupOrder) do
+            UI.groups[id]:ApplyHandle()
+        end
+    end
+    ns:RequestRefresh()
+end
+
+---------------------------------------------------------------------------
 -- Group
 ---------------------------------------------------------------------------
 local Group = {}
@@ -65,19 +83,25 @@ local function NewGroup(id)
     anchor:SetFrameStrata("MEDIUM")
     self.anchor = anchor
 
-    -- Drag handle, visible only while unlocked
+    -- Drag handle and outline, visible only while arranging
     local handle = CreateFrame("Button", nil, anchor)
     handle:SetFrameLevel(anchor:GetFrameLevel() + 20)
     handle:EnableMouse(true)
     handle:RegisterForDrag("LeftButton")
     handle:Hide()
-    handle.fill = handle:CreateTexture(nil, "BACKGROUND")
-    handle.fill:SetAllPoints()
-    handle.edges = ns.AddBorder(handle, 1, 1, 1, 0.9)
+    -- A soft accent wash with a rounded outline, and the group's name on a
+    -- solid badge above it, readable over nameplates and the world.
+    handle.fill = ns.Shape(handle, ns.Media.round4, "BACKGROUND")
+    handle.fill:SetPoint("TOPLEFT", -4, 4)
+    handle.fill:SetPoint("BOTTOMRIGHT", 4, -4)
+    handle.line = ns.Shape(handle, ns.Media.line4, "BORDER")
+    handle.line:SetAllPoints(handle.fill)
+    handle.badge = ns.Shape(handle, ns.Media.round4, "ARTWORK")
+    handle.badge:SetHeight(18)
+    handle.badge:SetPoint("BOTTOM", handle.fill, "TOP", 0, 3)
     handle.title = handle:CreateFontString(nil, "OVERLAY")
-    ns.SetFont(handle.title, 11)
-    handle.title:SetPoint("BOTTOM", handle, "TOP", 0, 3)
-    handle.title:SetText(ns.GroupInfo[id].title)
+    ns.SetFont(handle.title, 11, false, "bold")
+    handle.title:SetPoint("CENTER", handle.badge, "CENTER", 0, 0)
     handle:SetScript("OnDragStart", function()
         anchor:StartMoving()
     end)
@@ -121,21 +145,45 @@ function Group:ApplySettings()
         widget:Layout(cfg)
     end
     self:PrepareEngine()
+    self:ApplyHandle()
+end
 
+-- The outline and title that mark the group while arranging.
+function Group:ApplyHandle()
     local handle = self.handle
-    local accent = ns.Theme().accent
-    handle.fill:SetColorTexture(accent[1], accent[2], accent[3], 0.16)
-    ns.ColorBorder(handle.edges, accent[1], accent[2], accent[3], 0.9)
-    handle.title:SetTextColor(accent[1], accent[2], accent[3])
-    handle:SetShown(not ns.cfg.locked)
+    local r, g, b = unpack(ns.Theme().accent)
+    handle.fill:SetVertexColor(r, g, b, 0.10)
+    handle.line:SetVertexColor(r, g, b, 0.85)
+    handle.badge:SetVertexColor(r, g, b, 0.95)
+    handle.title:SetText(ns.GroupInfo[self.id].title:upper())
+    handle.title:SetTextColor(0.05, 0.05, 0.05, 1)
+    handle.badge:SetWidth((handle.title:GetStringWidth() or 60) + 16)
+    handle:SetShown(ns.arranging == true)
+end
+
+-- True while the group is switched on and so is at least one of its
+-- trackers. Anything else stays out of sight, samples and outline included.
+function Group:AnythingOn()
+    if not self.cfg.enabled then
+        return false
+    end
+    for _, state in ipairs(self.states) do
+        if ns.cfg.trackers[state.id] ~= false then
+            return true
+        end
+    end
+    return false
 end
 
 local function Allowed(group)
     local cfg, ctx = group.cfg, ns.Sense.ctx
+    if not cfg.enabled then
+        return false
+    end
     if ns.preview then
         return true
     end
-    if not cfg.enabled or ctx.dead or ctx.taxi then
+    if ctx.dead or ctx.taxi then
         return false
     end
     if cfg.show == "combat" and not ctx.combat then
@@ -233,9 +281,8 @@ function Group:Update()
             if not widget.shown then
                 widget.shown = true
                 widget.frame:Show()
-                local isProc = self.id == "procs"
-                widget:Appear(isProc)
-                if isProc and not ns.preview then
+                widget:Appear()
+                if self.id == "procs" and not ns.preview then
                     ns.PlaySound("proc")
                 end
             end
@@ -256,7 +303,7 @@ function Group:Update()
         grow = "DOWN"
     end
     FitHandle(self, grow, count, width, height)
-    anchor:SetShown(count > 0 or not ns.cfg.locked)
+    anchor:SetShown(count > 0 or (ns.arranging == true and self:AnythingOn()))
 end
 
 ---------------------------------------------------------------------------
@@ -266,8 +313,10 @@ function UI.ApplySettings()
     for _, id in ipairs(ns.GroupOrder) do
         UI.groups[id]:ApplySettings()
     end
-    -- Unlocked frames always carry sample content, so they can be seen.
+    -- Unlocked frames always carry sample content and an outline, so they
+    -- can be seen and moved.
     ns.SetPreview("unlock", not ns.cfg.locked)
+    ns.SetArranging("unlock", not ns.cfg.locked)
 end
 
 function UI.Update()

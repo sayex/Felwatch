@@ -153,13 +153,11 @@ test("loads and stays quiet when everything is in order", function()
     Mock.AddAura("player", IDS.demonArmor, { duration = 1800 })
     Mock.AddAura("player", IDS.soulLink)
     settle()
-    for _, id in ipairs({ "armor", "soulLink", "healthstone", "soulstone", "weaponStone" }) do
+    for _, id in ipairs({ "armor", "soulLink", "pet", "healthstone", "soulstone", "weaponStone" }) do
         check(not onScreen(ns, id), id .. " should not be shown")
     end
     check(onScreen(ns, "shards"), "shard counter is always shown")
-    check(onScreen(ns, "pet"), "demon status is always shown")
     equal(state(ns, "shards").count, 4, "shard count")
-    equal(state(ns, "pet").status, "ok", "demon status")
 end)
 
 test("does nothing on a character that is not a Warlock", function()
@@ -685,32 +683,39 @@ test("Soulstone: asks to be used in a group, tracks its timer", function()
     equal(state(ns, "soulstone").text, "Create", "expired, no stone left")
 end)
 
-test("demon: missing, dead, sacrificed, mounted", function()
+test("demon: a reminder only while it is missing or dead", function()
     local ns, world = boot()
+    settle()
+    check(not onScreen(ns, "pet"), "nothing shown while the demon is out")
     Mock.SetPet(nil)
     settle()
+    check(onScreen(ns, "pet"), "reminder when there is no demon")
     equal(state(ns, "pet").status, "missing", "no demon")
     equal(state(ns, "pet").text, "No demon", "text")
+    equal(state(ns, "pet").def.group, "reminders", "shown with the other reminders")
     world.mounted = true
     Mock.Fire("PLAYER_MOUNT_DISPLAY_CHANGED")
     settle()
-    equal(state(ns, "pet").status, "idle", "mounted: not a problem")
+    check(not onScreen(ns, "pet"), "mounted: demons are put away, not a problem")
     world.mounted = false
+    Mock.Fire("PLAYER_MOUNT_DISPLAY_CHANGED")
+    settle()
+    check(onScreen(ns, "pet"), "back once dismounted")
     Mock.Cast(IDS.summonVoidwalker)
     Mock.SetPet({ family = 16 })
     settle()
-    equal(state(ns, "pet").status, "ok", "voidwalker out")
+    check(not onScreen(ns, "pet"), "gone as soon as a demon is summoned")
     equal(ns.char.lastSummon, "summonVoidwalker", "last summon remembered")
     Mock.SetPet({ family = 16, dead = true })
     settle()
+    check(onScreen(ns, "pet"), "reminder when the demon dies")
     equal(state(ns, "pet").text, "Dead", "dead demon")
     Mock.SetPet({ family = 16 })
     Mock.Cast(IDS.demonicSacrifice)
     Mock.AddAura("player", 18790, { duration = 7200 })
     Mock.SetPet(nil)
     settle()
-    equal(state(ns, "pet").text, "Sacrificed", "sacrificed demon")
-    equal(state(ns, "pet").status, "ok", "which is fine")
+    check(not onScreen(ns, "pet"), "sacrificed on purpose: no reminder")
 end)
 
 test("Soul Link reminder needs a living demon", function()
@@ -896,6 +901,354 @@ test("options window: every page builds and every control works", function()
     settle()
     SlashCmdList.FELWATCH("")
     check(not ns.Options.IsOpen(), "window closed")
+end)
+
+test("options window: every frame is outlined and can be dragged while it is open", function()
+    local ns = boot()
+    Mock.AddAura("player", IDS.demonArmor, { duration = 1800 })
+    Mock.AddAura("player", IDS.soulLink)
+    settle()
+    local group = ns.UI.groups.reminders
+    check(not group.handle:IsShown(), "no outline while locked")
+    SlashCmdList.FELWATCH("")
+    settle()
+    for _, id in ipairs(ns.GroupOrder) do
+        local each = ns.UI.groups[id]
+        check(each.anchor:IsShown() and each.handle:IsShown(), id .. ": outlined")
+    end
+    check(onScreen(ns, "armor"), "sample content visible")
+    group.handle.scripts.OnDragStart(group.handle)
+    group.anchor.dragged = { 683 - 300, 384 + 100 }
+    group.handle.scripts.OnDragStop(group.handle)
+    equal(ns.cfg.groups.reminders.x, -300, "saved x")
+    equal(ns.cfg.groups.reminders.y, 100, "saved y")
+    SlashCmdList.FELWATCH("")
+    settle()
+    check(not ns.Options.IsOpen(), "window closed")
+    equal(ns.cfg.locked, true, "still locked")
+    check(not group.handle:IsShown(), "outline gone with the window")
+    check(not onScreen(ns, "armor"), "sample content gone")
+    -- Unlocked by command, the outline outlasts the window.
+    SlashCmdList.FELWATCH("unlock")
+    SlashCmdList.FELWATCH("")
+    SlashCmdList.FELWATCH("")
+    settle()
+    check(group.handle:IsShown(), "still unlocked after the window closes")
+end)
+
+test("options window: switched-off trackers and groups stay out of sight", function()
+    local ns = boot()
+    ns.cfg.trackers.corruption = false
+    ns.cfg.groups.procs.enabled = false
+    for _, id in ipairs({ "shards" }) do
+        ns.cfg.trackers[id] = false
+    end
+    ns:Fire("SETTINGS_CHANGED")
+    settle()
+    SlashCmdList.FELWATCH("")
+    settle()
+    check(onScreen(ns, "immolate") and onScreen(ns, "armor"), "what is switched on shows its sample")
+    check(not onScreen(ns, "corruption"), "a switched-off tracker shows nothing")
+    check(not onScreen(ns, "shadowTrance") and not ns.UI.groups.procs.anchor:IsShown(),
+        "a switched-off group shows nothing, not even its outline")
+    check(not ns.UI.groups.status.anchor:IsShown(), "nor does a group with every tracker switched off")
+    check(ns.UI.groups.target.handle:IsShown(), "the rest are outlined")
+    equal(#Mock.sounds, 0, "samples make no sound")
+    -- Switching one on while the window is open brings it straight in.
+    ns.cfg.trackers.corruption = true
+    ns:Fire("SETTINGS_CHANGED")
+    settle()
+    check(onScreen(ns, "corruption"), "switched on: its sample appears")
+    SlashCmdList.FELWATCH("")
+    settle()
+    check(not ns.UI.groups.target.handle:IsShown(), "outlines gone with the window")
+end)
+
+test("options window opens to one side and remembers where it was moved", function()
+    local ns = boot()
+    SlashCmdList.FELWATCH("")
+    local window = FelwatchOptions
+    equal(window.points[1].point, "LEFT", "opens at the left edge, clear of the frames")
+    window.scripts.OnDragStart(window)
+    window.dragged = { 683 + 200, 384 - 50 }
+    window.scripts.OnDragStop(window)
+    equal(ns.db.optionsPos.x, 200, "saved x")
+    equal(ns.db.optionsPos.y, -50, "saved y")
+    SlashCmdList.FELWATCH("")
+    boot({ saved = FelwatchDB })
+    SlashCmdList.FELWATCH("")
+    local point = FelwatchOptions.points[1]
+    equal(point.point, "CENTER", "after a reload")
+    equal(point.x, 200, "x after a reload")
+    equal(point.y, -50, "y after a reload")
+end)
+
+test("a missing reminder sparkles in full colour until it is dealt with", function()
+    local ns = boot()
+    Mock.AddAura("player", IDS.soulLink)
+    settle()
+    local widget = ns.UI.groups.reminders.widgets.armor
+    check(onScreen(ns, "armor"), "armor missing")
+    check(widget.sparkle.on and widget.sparkle.holder:IsShown(), "sparkles")
+    for _, star in ipairs(widget.sparkle.stars) do
+        check(star.run:IsPlaying() and star.twinkle:IsPlaying(), "every star runs and twinkles")
+    end
+    check(not widget.icon:IsDesaturated(), "missing icon keeps its colour")
+    Mock.AddAura("player", IDS.demonArmor, { duration = 1800 })
+    settle()
+    check(not onScreen(ns, "armor"), "armor cast")
+    check(not widget.sparkle.on and not widget.sparkle.holder:IsShown(), "sparkle stops with it")
+
+    -- Effects on the target are missing on every new enemy: no sparkle
+    -- there unless asked for.
+    Mock.SetTarget(hostile())
+    settle()
+    local corruption = ns.UI.groups.target.widgets.corruption
+    equal(state(ns, "corruption").status, "missing", "corruption missing on the target")
+    check(not corruption.sparkle.on, "target trackers do not sparkle by default")
+    ns.cfg.groups.target.sparkle = true
+    ns:Fire("SETTINGS_CHANGED")
+    settle()
+    check(corruption.sparkle.on, "unless switched on")
+
+    Mock.RemoveAura("player", "Demon Armor")
+    ns.cfg.groups.reminders.sparkle = false
+    ns:Fire("SETTINGS_CHANGED")
+    settle()
+    check(onScreen(ns, "armor") and not widget.sparkle.on, "and it can be switched off")
+end)
+
+test("sparkles run round the icon, square or round, at any size", function()
+    local ns = boot()
+    Mock.AddAura("player", IDS.soulLink)
+    for _, style in ipairs({ "icons", "orbs", "bars", "text" }) do
+        for _, size in ipairs({ 16, 46, 96 }) do
+            ns.cfg.groups.reminders.style, ns.cfg.groups.reminders.size = style, size
+            ns:Fire("SETTINGS_CHANGED")
+            settle()
+            local sparkle = ns.UI.groups.reminders.widgets.armor.sparkle
+            check(sparkle.on, style .. " " .. size .. ": sparkling")
+            local starts = {}
+            for _, star in ipairs(sparkle.stars) do
+                local point = star.texture.points[1]
+                local key = ("%.1f,%.1f"):format(point.x, point.y)
+                check(not starts[key], style .. " " .. size .. ": stars spread out")
+                starts[key] = true
+                check(math.abs(point.x) <= size / 2 + 0.01 and math.abs(point.y) <= size / 2 + 0.01,
+                    style .. " " .. size .. ": starts on the edge of the icon")
+                local x, y = 0, 0
+                for _, step in ipairs(star.steps) do
+                    x, y = x + step.offset[1], y + step.offset[2]
+                    check(step.offset[1] ~= 0 or step.offset[2] ~= 0, "every step moves")
+                end
+                check(math.abs(x) < 0.01 and math.abs(y) < 0.01, style .. " " .. size .. ": a lap ends where it began")
+            end
+        end
+    end
+end)
+
+test("each frame's page switches its own spells on and off", function()
+    local ns = boot()
+    SlashCmdList.FELWATCH("")
+    local function switch(title)
+        local found
+        for index = 1, #Mock.frames do
+            local object = Mock.frames[index]
+            if object.kind == "Button" and rawget(object, "label") == title then
+                check(not found, title .. ": one switch only")
+                found = object
+            end
+        end
+        check(found, title .. ": has a switch")
+        return found
+    end
+    for _, def in ipairs(ns.TrackerDefs) do
+        switch(def.title):Click()
+        equal(ns.cfg.trackers[def.id], false, def.title .. " switched off")
+        switch(def.title):Click()
+        equal(ns.cfg.trackers[def.id], true, def.title .. " back on")
+    end
+    switch("Corruption"):Click()
+    settle()
+    SlashCmdList.FELWATCH("")
+    Mock.SetTarget(hostile())
+    settle()
+    check(not onScreen(ns, "corruption"), "a spell switched off stays off")
+    check(onScreen(ns, "immolate"), "the others carry on")
+end)
+
+test("options pages fit inside the window and scroll when they run long", function()
+    boot()
+    SlashCmdList.FELWATCH("")
+    local window = FelwatchOptions
+    local scrolls, cards, scrolling = 0, 0, 0
+    for index = 1, #Mock.frames do
+        local scroll = Mock.frames[index]
+        if scroll.kind == "ScrollFrame" then
+            scrolls = scrolls + 1
+            local child = scroll.scrollChild
+            check(child, "every scroll area has content")
+            check(child.width <= scroll.width + 0.01, "content no wider than its scroll area")
+            local page = scroll.parent
+            local top = -scroll.points[1].y
+            local left = page.points[1].x + scroll.points[1].x
+            check(left + scroll.width <= window.width + 0.01, "scroll area inside the window's width")
+            check(top + scroll.height <= window.height + 0.01, "scroll area inside the window's height")
+            if child.height > scroll.height then
+                scrolling = scrolling + 1
+            end
+            for other = 1, #Mock.frames do
+                local card = Mock.frames[other]
+                if rawget(card, "felwatchCard") and card.parent == child then
+                    cards = cards + 1
+                    local point = card.points[1]
+                    check(point.x + card.width <= child.width + 0.01,
+                        ("a card ends at %d, content is %d wide"):format(point.x + card.width, child.width))
+                    check(-point.y + card.height <= child.height + 0.01, "a card lies inside the scrollable height")
+                end
+            end
+        end
+    end
+    check(scrolls >= 6, "one scroll area per page: " .. scrolls)
+    check(cards >= 15, "cards found: " .. cards)
+    check(scrolling >= 1, "the longest pages scroll")
+end)
+
+test("no text in Felwatch's windows is cut off", function()
+    local metrics = dofile("tests/fontmetrics.lua")
+    -- Measured in game: the client draws Barlow 1.10 times wider than its
+    -- metrics. 1.15 leaves a margin.
+    local CLIENT = 1.15
+    local function inside(object, ancestor)
+        while object do
+            if object == ancestor then return true end
+            object = rawget(object, "parent")
+        end
+        return false
+    end
+    local ns = boot({ fresh = true })
+    SlashCmdList.FELWATCH("")
+    local windows = { FelwatchOptions, FelwatchSetup }
+    local checked = 0
+    for _, text in ipairs(Mock.fontStrings) do
+        local inWindow = inside(text, windows[1]) or inside(text, windows[2])
+        local file = text.font and text.font:match("([^\\]+)$")
+        local widths = file and metrics[file]
+        if inWindow and widths and text.wordWrap == false and text.width > 0 and (text.text or "") ~= "" then
+            local width = 0
+            for index = 1, #text.text do
+                width = width + (widths[text.text:byte(index)] or 0.6)
+            end
+            width = width * text.fontSize * CLIENT
+            check(width <= text.width, ("%q needs %d, has %d"):format(text.text, width, text.width))
+            checked = checked + 1
+        end
+    end
+    check(checked >= 40, "single-line texts checked: " .. checked)
+    check(ns.Setup.IsOpen(), "the quick setup was measured too")
+end)
+
+test("a proc fades in with a soft glow and nothing flashes or grows", function()
+    local ns = boot({ engine = true })
+    settle()
+    Mock.AddAura("player", IDS.shadowTrance, { duration = 10 })
+    settle()
+    check(onScreen(ns, "shadowTrance"), "proc shown")
+    local widget = ns.UI.groups.procs.widgets.shadowTrance
+    check(widget.flash == nil and widget.ping == nil, "no flash and no ping")
+    check(widget.pulse:IsPlaying(), "soft glow running")
+    -- Open everything that draws: samples, every style, game-drawn views.
+    SlashCmdList.FELWATCH("")
+    for _, style in ipairs({ "icons", "orbs", "bars", "text" }) do
+        for _, group in pairs(ns.cfg.groups) do
+            group.style = style
+        end
+        ns:Fire("SETTINGS_CHANGED")
+        settle()
+    end
+    -- A Scale animation on the Forever client blew the glow up to fill the
+    -- screen. None may be created.
+    equal(Mock.animationKinds.Scale, nil, "scale animations")
+end)
+
+test("minimap button: opens the options, locks the frames, drags round the edge", function()
+    local ns, world = boot()
+    local button = FelwatchMinimapButton
+    check(button and button:IsShown(), "shown by default")
+    local point = button.points[1]
+    equal(point.relativeTo, Minimap, "sits on the minimap")
+    local distance = math.sqrt(point.x ^ 2 + point.y ^ 2)
+    check(math.abs(distance - 75) < 0.01, "on the edge: " .. distance)
+
+    button.scripts.OnEnter(button)
+    check(Mock.tooltip.shown and Mock.tooltip.lines[2]:find("options", 1, true), "tooltip explains it")
+    button.scripts.OnLeave(button)
+    check(not Mock.tooltip.shown, "tooltip hides")
+
+    button.scripts.OnClick(button, "LeftButton")
+    check(ns.Options.IsOpen(), "click opens the options")
+    button.scripts.OnClick(button, "LeftButton")
+    check(not ns.Options.IsOpen(), "and closes them")
+    button.scripts.OnClick(button, "RightButton")
+    equal(ns.cfg.locked, false, "right-click unlocks the frames")
+    button.scripts.OnClick(button, "RightButton")
+    equal(ns.cfg.locked, true, "and locks them again")
+
+    -- Drag to straight above the minimap: the centre of the screen is
+    -- 683,384 and the minimap sits there.
+    button.scripts.OnDragStart(button)
+    world.cursor = { 683, 384 + 300 }
+    Mock.Advance(0.1)
+    button.scripts.OnDragStop(button)
+    check(math.abs(ns.db.minimap.angle - 90) < 0.01, "angle saved: " .. ns.db.minimap.angle)
+    point = button.points[1]
+    check(math.abs(point.x) < 0.01 and math.abs(point.y - 75) < 0.01, "moved to the top")
+    check(button.scripts.OnUpdate == nil, "stops following the mouse")
+
+    -- A square minimap keeps it on the square's edge.
+    rawset(_G, "GetMinimapShape", function() return "SQUARE" end)
+    button.scripts.OnDragStart(button)
+    world.cursor = { 683 + 100, 384 + 100 }
+    Mock.Advance(0.1)
+    button.scripts.OnDragStop(button)
+    point = button.points[1]
+    check(math.abs(point.x - 75) < 0.01 and math.abs(point.y - 75) < 0.01, "square: in the corner")
+    rawset(_G, "GetMinimapShape", nil)
+
+    -- A UI suite that gathers minimap buttons into a drawer takes it over.
+    -- Locking the frames with a right-click, or any other setting, must not
+    -- pull it back to the minimap or show it while the drawer is shut.
+    local drawer = CreateFrame("Frame", nil, UIParent)
+    button:SetParent(drawer)
+    button:ClearAllPoints()
+    button:SetPoint("TOPLEFT", drawer, "TOPLEFT", 4, -4)
+    button:Hide()
+    button.scripts.OnClick(button, "RightButton")
+    ns.cfg.theme = "shadow"
+    ns:Fire("SETTINGS_CHANGED")
+    equal(button:GetParent(), drawer, "still in the drawer")
+    equal(button.points[1].relativeTo, drawer, "still where the drawer put it")
+    check(not button:IsShown(), "not shown while the drawer is shut")
+    button:SetParent(Minimap)
+    button:Show()
+    ns.cfg.locked = true
+
+    -- Off by command and by the option, and it stays off after a reload.
+    SlashCmdList.FELWATCH("minimap")
+    check(not button:IsShown(), "hidden by command")
+    SlashCmdList.FELWATCH("minimap")
+    check(button:IsShown(), "back by command")
+    SlashCmdList.FELWATCH("")
+    for index = 1, #Mock.frames do
+        local object = Mock.frames[index]
+        if object.kind == "Button" and rawget(object, "label") == "Minimap button" then
+            object:Click()
+        end
+    end
+    check(not button:IsShown(), "hidden by the option")
+    boot({ saved = FelwatchDB })
+    local reloaded = rawget(_G, "FelwatchMinimapButton")
+    check(not (reloaded and reloaded:IsShown()), "still hidden after a reload")
 end)
 
 test("profiles: new, switch, reset, delete", function()
@@ -1088,6 +1441,8 @@ test("touches only the globals it is meant to", function()
     local optional = {
         GetSpellInfo = true, GetSpellTexture = true, IsPlayerSpell = true, IsSpellKnown = true,
         GetWeaponEnchantInfo = true, FelwatchDB = true,
+        -- Defined only by UI addons that change the minimap's shape.
+        GetMinimapShape = true,
     }
     local unknown = {}
     for name in pairs(Mock.undefinedReads) do
@@ -1102,7 +1457,7 @@ test("touches only the globals it is meant to", function()
     for name in pairs(Mock.globalWrites) do
         local expected = name == "SLASH_FELWATCH1" or name == "SLASH_FELWATCH2" or name == "SlashCmdList"
             or name == "FelwatchDB" or name == "FelwatchOptions" or name == "FelwatchSetup"
-            or name == "Felwatch_OnAddonCompartmentClick"
+            or name == "Felwatch_OnAddonCompartmentClick" or name == "FelwatchMinimapButton"
             or name:find("^FelwatchGroup_") ~= nil
         if not expected then
             leaked[#leaked + 1] = name

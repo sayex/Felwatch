@@ -57,7 +57,7 @@ VALID.Frame = set([[
     SetScript GetScript HookScript RegisterEvent RegisterUnitEvent UnregisterEvent UnregisterAllEvents
     CreateTexture CreateFontString CreateMaskTexture SetFrameLevel GetFrameLevel SetFrameStrata
     SetToplevel EnableMouse SetMovable SetClampedToScreen RegisterForDrag StartMoving
-    StopMovingOrSizing SetID SetClipsChildren
+    StopMovingOrSizing SetID SetClipsChildren EnableMouseWheel SetClampRectInsets SetHitRectInsets
 ]], REGION)
 -- Blizzard_AuraContainer: displays the game fills in by itself.
 VALID.AuraContainer = set([[
@@ -68,7 +68,8 @@ VALID.AuraButton = set([[
     SetIcon SetDurationCooldown SetDurationText SetDurationBar SetSpellName SetApplicationCount
     AddAuraShownAnimation SetMouseClickEnabled EnableMouseMotion SetHideTooltipInCombat
 ]], VALID.Frame)
-VALID.Button = set("Click RegisterForClicks Enable Disable", VALID.Frame)
+VALID.Button = set("Click RegisterForClicks Enable Disable SetHighlightTexture GetHighlightTexture", VALID.Frame)
+VALID.ScrollFrame = set("SetScrollChild GetScrollChild SetVerticalScroll GetVerticalScroll", VALID.Frame)
 VALID.StatusBar = set("SetStatusBarTexture SetStatusBarColor SetMinMaxValues SetValue GetValue", VALID.Frame)
 VALID.Slider = set([[
     SetOrientation SetMinMaxValues SetValueStep SetObeyStepOnDrag SetThumbTexture SetValue GetValue
@@ -79,15 +80,17 @@ VALID.Cooldown = set([[
 ]], VALID.Frame)
 VALID.Texture = set([[
     SetTexture GetTexture SetColorTexture SetVertexColor SetTexCoord SetBlendMode SetDesaturated
-    IsDesaturated AddMaskTexture RemoveMaskTexture SetDrawLayer
+    IsDesaturated AddMaskTexture RemoveMaskTexture SetDrawLayer SetTextureSliceMargins
+    SetTextureSliceMode SetGradient SetRotation
 ]], REGION)
 VALID.MaskTexture = set("SetTexture", REGION)
 VALID.FontString = set([[
-    SetFont SetText GetText SetTextColor SetJustifyH SetJustifyV SetWordWrap GetStringWidth
+    SetFont GetFont SetText GetText SetTextColor SetJustifyH SetJustifyV SetWordWrap GetStringWidth
+    GetStringHeight
 ]], REGION)
 VALID.AnimationGroup = set("SetLooping CreateAnimation Play Stop IsPlaying SetScript SetToFinalAlpha")
 VALID.Animation = set([[
-    SetDuration SetSmoothing SetFromAlpha SetToAlpha SetScaleFrom SetScaleTo SetOrder SetStartDelay
+    SetDuration SetSmoothing SetFromAlpha SetToAlpha SetScaleFrom SetScaleTo SetOrder SetStartDelay SetOffset
     SetDegrees SetOrigin
 ]])
 
@@ -221,19 +224,46 @@ function Methods:RegisterUnitEvent(event, unit1, unit2)
     Mock.registered[event][self] = { [unit1] = true, [unit2 or unit1] = true }
 end
 function Methods:CreateTexture() return NewObject("Texture", self) end
-function Methods:CreateFontString() return NewObject("FontString", self) end
+function Methods:CreateFontString()
+    local text = NewObject("FontString", self)
+    Mock.fontStrings[#Mock.fontStrings + 1] = text
+    return text
+end
+function Methods:SetWordWrap(on) self.wordWrap = on and true or false end
 function Methods:CreateMaskTexture() return NewObject("MaskTexture", self) end
 function Methods:CreateAnimationGroup() return NewObject("AnimationGroup", self) end
 function Methods:CreateAnimation(kind)
     assert(kind == "Alpha" or kind == "Scale" or kind == "Rotation" or kind == "Translation", "unknown animation type")
+    Mock.animationKinds[kind] = (Mock.animationKinds[kind] or 0) + 1
     return NewObject("Animation", self)
+end
+function Methods:SetOffset(x, y)
+    assert(type(x) == "number" and type(y) == "number", "SetOffset needs two numbers")
+    self.offset = { x, y }
+end
+function Methods:SetScrollChild(child) self.scrollChild = child end
+function Methods:GetScrollChild() return self.scrollChild end
+function Methods:SetVerticalScroll(offset)
+    assert(type(offset) == "number", "SetVerticalScroll needs a number")
+    self.verticalScroll = offset
+end
+function Methods:GetVerticalScroll() return self.verticalScroll or 0 end
+function Methods:SetTextureSliceMargins(left, top, right, bottom)
+    assert(type(left) == "number" and type(top) == "number" and type(right) == "number" and type(bottom) == "number",
+        "SetTextureSliceMargins needs four numbers")
+    self.sliceMargins = { left, top, right, bottom }
+end
+function Methods:SetGradient(orientation, minColor, maxColor)
+    assert(orientation == "HORIZONTAL" or orientation == "VERTICAL", "bad gradient orientation")
+    assert(type(minColor) == "table" and type(maxColor) == "table", "SetGradient needs two colours")
 end
 function Methods:Play() self.playing = true end
 function Methods:Stop() self.playing = false end
 function Methods:IsPlaying() return self.playing == true end
 function Methods:SetFont(font, size)
     assert(type(font) == "string" and type(size) == "number", "SetFont needs a path and a size")
-    self.font = font
+    self.font, self.fontSize = font, size
+    return true
 end
 local function owned(object, what)
     if rawget(object, "engineOwned") then
@@ -241,6 +271,7 @@ local function owned(object, what)
     end
 end
 
+function Methods:GetFont() return self.font end
 function Methods:SetText(text)
     owned(self, "SetText")
     assert(self.font, "SetText before SetFont")
@@ -402,6 +433,7 @@ local EVENTS = set [[
 local function NewWorld()
     return {
         class = "WARLOCK",
+        cursor = { 0, 0 },      -- mouse position, in screen pixels
         restricted = false,     -- addon restrictions active: aura data is hidden
         hideIdentity = false,   -- enemy GUIDs are secret
         neverSecret = {},       -- spell IDs whose aura stays readable
@@ -448,6 +480,21 @@ local function install()
     _G.time = function() return 1700000000 + math.floor(Mock.time) end
     _G.GetBuildInfo = function() return "1.60.1", "71427", "Dec 10 2026", 16001 end
     _G.PlaySound = function(id) Mock.sounds[#Mock.sounds + 1] = id end
+    _G.Enum = { UITextureSliceMode = { Stretched = 0, Tiled = 1 } }
+    _G.GetLocale = function() return "enUS" end
+    _G.CreateColor = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
+    _G.Minimap = NewObject("Frame", UIParent, "Minimap")
+    Minimap:SetSize(140, 140)
+    Minimap:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    _G.GetCursorPosition = function() return world.cursor[1], world.cursor[2] end
+    -- Tooltip: records what it was asked to show.
+    Mock.tooltip = { lines = {}, shown = false }
+    _G.GameTooltip = {
+        SetOwner = function(_, owner) Mock.tooltip = { owner = owner, lines = {}, shown = false } end,
+        AddLine = function(_, text) Mock.tooltip.lines[#Mock.tooltip.lines + 1] = text end,
+        Show = function() Mock.tooltip.shown = true end,
+        Hide = function() Mock.tooltip.shown = false end,
+    }
     _G.Settings = {
         RegisterCanvasLayoutCategory = function(_, name) return { name = name } end,
         RegisterAddOnCategory = function() end,
@@ -621,6 +668,8 @@ function Mock.Reset()
     end
     Mock.time = 1000
     Mock.frames = {}
+    Mock.fontStrings = {}
+    Mock.animationKinds = {}
     Mock.registered = {}
     Mock.knownEvents = EVENTS
     Mock.chat, Mock.sounds, Mock.errors = {}, {}, {}

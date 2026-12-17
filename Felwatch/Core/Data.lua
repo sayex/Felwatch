@@ -141,7 +141,7 @@ ns.Modules = {
     },
     {
         id = "demon", title = "Demon", starter = true,
-        text = "Your demon and its health, flagged when it is gone.",
+        text = "A reminder when your demon is missing or dead.",
         trackers = { "pet" },
     },
     {
@@ -156,7 +156,7 @@ ns.Modules = {
     },
     {
         id = "procs", title = "Proc alerts",
-        text = "A flash and a sound for Shadow Trance and other procs.",
+        text = "A glowing alert and a sound for Shadow Trance and other procs.",
         trackers = { "shadowTrance", "decimation", "amplifyCurse", "felDomination" },
     },
 }
@@ -170,13 +170,14 @@ ns.GroupInfo = {
     reminders = { title = "Reminders", hint = "Shown only while something is missing or running out." },
     target = { title = "Target", hint = "Your curses, banes and damage over time on the current enemy." },
     procs = { title = "Procs", hint = "Short alerts for effects you should act on now." },
-    status = { title = "Status", hint = "Soul Shards and your demon, always in view." },
+    status = { title = "Status", hint = "Your Soul Shards, always in view." },
 }
 
 ns.TrackerDefs = {
     -- Reminders
     { id = "armor", group = "reminders", kind = "armor", title = "Demon Armor", spells = { "demonArmor", "demonSkin" } },
     { id = "soulLink", group = "reminders", kind = "soulLink", title = "Soul Link", spells = { "soulLink" } },
+    { id = "pet", group = "reminders", kind = "pet", title = "Demon" },
     { id = "healthstone", group = "reminders", kind = "stone", title = "Healthstone", item = "healthstone", create = "createHealthstone" },
     { id = "soulstone", group = "reminders", kind = "soulstone", title = "Soulstone", item = "soulstone", create = "createSoulstone" },
     { id = "weaponStone", group = "reminders", kind = "weapon", title = "Weapon stone", creates = { "createSpellstone", "createFirestone" } },
@@ -199,5 +200,4 @@ ns.TrackerDefs = {
 
     -- Status
     { id = "shards", group = "status", kind = "shards", title = "Soul Shards" },
-    { id = "pet", group = "status", kind = "pet", title = "Demon" },
 }
