@@ -6,7 +6,7 @@ Felwatch keeps the things a Warlock has to maintain in view: armor, demon, stone
 
 It was built for the combat addon restrictions of the modern client, so it keeps working in combat, in battlegrounds and in the open world. See [How it works in combat](#how-it-works-in-combat).
 
-> **Status: 0.3.0, not yet tested in the game.** The logic is covered by automated tests that run the addon against a simulated client, but nobody has run this version in WoW: Forever yet. Expect rough edges, and please report them with the output of `/fw debug`.
+> **Status: 0.4.0, an early release.** Felwatch runs in WoW: Forever, and its logic is covered by automated tests against a simulated client. It has seen little real play so far, especially in combat. Expect rough edges, and please report them with the output of `/fw debug`.
 
 ## What it tracks
 
@@ -145,7 +145,6 @@ These apply only where the estimate is in use:
 
 Other limits in this version:
 
-- Your demon's health is drawn as a bar without the addon ever reading the number, so there is no low-health warning.
 - The weapon stone reminder only checks that your main hand has *a* temporary enchant. It cannot yet tell a Spellstone from a weapon oil.
 - The interface text is English. Spell names come from the game and follow your client's language.
 
