@@ -11,6 +11,8 @@
 --   expires, duration   for the timer (expires 0 = no time limit)
 --   estimated  the timing comes from the addon's own bookkeeping
 --   healthUnit unit whose health the widget draws as a bar
+--   engine     the game hides this aura and draws the tracker itself
+--              (UI/Engine.lua); the addon only reserves the place
 local _, ns = ...
 
 local Sense = ns.Sense
@@ -33,7 +35,19 @@ local function Reset(state)
     state.show = false
     state.status, state.icon, state.label, state.text = nil, nil, nil, nil
     state.expires, state.duration, state.count = nil, nil, nil
-    state.estimated, state.healthUnit = nil, nil
+    state.estimated, state.healthUnit, state.engine = nil, nil, nil
+end
+
+-- While the game hides an aura it can still draw it. When that is set up
+-- for this tracker, hand it over: the addon does not know the answer and
+-- does not need to.
+local function GameDraws(state, def, spell)
+    if not (ns.Engine.Ready(def.id) and Sense.Hidden(spell)) then
+        return false
+    end
+    state.show, state.engine, state.status = true, true, "engine"
+    state.icon, state.label = spell.icon, spell.name
+    return true
 end
 
 -- "active" or "expiring" depending on the time left.
@@ -64,6 +78,9 @@ function evaluators.armor(state, def)
     if not preferred then
         return
     end
+    if GameDraws(state, def, preferred) then
+        return
+    end
     local sawUnknown, sawEstimate = false, false
     for _, key in ipairs(def.spells) do
         local spell = Spells[key]
@@ -91,13 +108,16 @@ function evaluators.armor(state, def)
     state.icon, state.label, state.text = preferred.icon, preferred.name, "Missing"
 end
 
-function evaluators.soulLink(state)
+function evaluators.soulLink(state, def)
     local spell = Spells.soulLink
     if not spell.known then
         return
     end
     local pet = Sense.PetState()
     if not pet.exists or pet.dead then
+        return
+    end
+    if GameDraws(state, def, spell) then
         return
     end
     local status = Sense.PlayerBuff(spell)
@@ -178,6 +198,9 @@ function evaluators.debuff(state, def)
     if not preferred then
         return
     end
+    if GameDraws(state, def, preferred) then
+        return
+    end
     state.show = true
     for _, key in ipairs(def.spells) do
         local spell = Spells[key]
@@ -202,6 +225,11 @@ end
 ---------------------------------------------------------------------------
 function evaluators.proc(state, def)
     local spell = Spells[def.spells[1]]
+    -- A place is kept only for procs this character can actually get: ones
+    -- it casts itself, or ones that have been seen before.
+    if (spell.known or Sense.Seen(spell.key)) and GameDraws(state, def, spell) then
+        return
+    end
     local status, expires, duration, estimated, icon = Sense.PlayerBuff(spell)
     if status == "unknown" and def.instantCast and Sense.IsInstantCast(def.instantCast) then
         -- The buff is hidden, but its effect on the spell it empowers is not.

@@ -119,6 +119,49 @@ ns.Items = {
 }
 
 ---------------------------------------------------------------------------
+-- Modules: the features a new user chooses between in the quick setup.
+-- Each one is a set of trackers. `starter` marks the short list that is
+-- switched on for a first install, before the user has chosen anything.
+---------------------------------------------------------------------------
+ns.Modules = {
+    {
+        id = "buffs", title = "Buff reminders", starter = true,
+        text = "Demon Armor and Soul Link, when missing or running out.",
+        trackers = { "armor", "soulLink" },
+    },
+    {
+        id = "stones", title = "Stone reminders", starter = true,
+        text = "Healthstone, Soulstone and the stone on your weapon.",
+        trackers = { "healthstone", "soulstone", "weaponStone" },
+    },
+    {
+        id = "shards", title = "Soul Shards", starter = true,
+        text = "A shard counter that warns when you are running low.",
+        trackers = { "shards" },
+    },
+    {
+        id = "demon", title = "Demon", starter = true,
+        text = "Your demon and its health, flagged when it is gone.",
+        trackers = { "pet" },
+    },
+    {
+        id = "dots", title = "Damage over time",
+        text = "Corruption, Immolate and Siphon Life on your target.",
+        trackers = { "corruption", "immolate", "siphonLife" },
+    },
+    {
+        id = "curses", title = "Curses and Banes",
+        text = "The Curse and Bane on your target, with their timers.",
+        trackers = { "curse", "bane" },
+    },
+    {
+        id = "procs", title = "Proc alerts",
+        text = "A flash and a sound for Shadow Trance and other procs.",
+        trackers = { "shadowTrance", "decimation", "amplifyCurse", "felDomination" },
+    },
+}
+
+---------------------------------------------------------------------------
 -- Groups and trackers, in display order.
 ---------------------------------------------------------------------------
 ns.GroupOrder = { "reminders", "target", "procs", "status" }

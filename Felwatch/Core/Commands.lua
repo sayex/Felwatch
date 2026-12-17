@@ -3,6 +3,7 @@ local _, ns = ...
 
 local HELP = {
     "|cffffffff/fw|r  open the options",
+    "|cffffffff/fw setup|r  choose which features are on, with samples",
     "|cffffffff/fw unlock|r  show the frames with sample content and drag them",
     "|cffffffff/fw lock|r  lock the frames in place",
     "|cffffffff/fw reset|r  put every frame back where it started",
@@ -15,6 +16,7 @@ local STATUS_WORDS = {
     active = "|cff8eff3factive|r",
     ok = "|cff8eff3fok|r",
     idle = "|cff999999idle|r",
+    engine = "|cff8eff3fdrawn by the game|r",
 }
 
 -- Prints the state behind the display. This is the first thing to look at
@@ -25,6 +27,7 @@ local function PrintDebug()
     for _, line in ipairs(ns.Sense.Diagnostics()) do
         ns.Print(line)
     end
+    ns.Print(ns.Engine.Diagnostics())
     local now = GetTime()
     for _, def in ipairs(ns.TrackerDefs) do
         local state = ns.Trackers.states[def.id]
@@ -50,6 +53,8 @@ local function Handle(message)
     end
     if command == "" or command == "options" or command == "config" then
         ns.Options.Toggle()
+    elseif command == "setup" then
+        ns.Setup.Open()
     elseif command == "unlock" or command == "move" then
         ns.SetLocked(false)
         ns.Print("frames unlocked. Drag them, then type |cffffffff/fw lock|r.")

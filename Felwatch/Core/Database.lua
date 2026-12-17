@@ -75,15 +75,26 @@ local function CharacterKey()
 end
 
 function ns.InitDatabase()
-    if type(FelwatchDB) ~= "table" then
+    local firstInstall = type(FelwatchDB) ~= "table"
+    if firstInstall then
         FelwatchDB = {}
     end
     local db = FelwatchDB
     db.version = 1
+    -- The quick setup runs once per account, on a first install. Settings
+    -- saved before the setup existed are someone's choices already: an
+    -- existing install is never asked.
+    if firstInstall then
+        db.setupDone = false
+    elseif db.setupDone == nil then
+        db.setupDone = true
+    end
     db.profiles = type(db.profiles) == "table" and db.profiles or {}
     db.chars = type(db.chars) == "table" and db.chars or {}
     -- Item IDs of conjured stones, learned from the client as they are made.
     db.learned = type(db.learned) == "table" and db.learned or {}
+    -- Spell IDs seen on auras, per spell, for the game-drawn displays.
+    db.auraIds = type(db.auraIds) == "table" and db.auraIds or {}
     ns.db = db
 
     local key = CharacterKey()
