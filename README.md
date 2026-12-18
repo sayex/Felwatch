@@ -6,7 +6,7 @@ Felwatch keeps the things a Warlock has to maintain in view: armor, demon, stone
 
 It was built for the combat addon restrictions of the modern client, so it keeps working in combat, in battlegrounds and in the open world. See [How it works in combat](#how-it-works-in-combat).
 
-> **Status: 0.4.0, an early release.** Felwatch runs in WoW: Forever, and its logic is covered by automated tests against a simulated client. It has seen little real play so far, especially in combat. Expect rough edges, and please report them with the output of `/fw debug`.
+> **Status: 0.5.0, an early release.** Felwatch runs in WoW: Forever, and its logic is covered by automated tests against a simulated client. It has seen little real play so far, especially in combat. Expect rough edges, and please report them with the output of `/fw debug`.
 
 ## What it tracks
 
@@ -250,10 +250,10 @@ They load the addon into a mock client and walk it through real situations, incl
 Pushing a version tag publishes the addon to CurseForge and as a GitHub release:
 
 ```bash
-# after the commit that sets ## Version: 0.4.0 in Felwatch/Felwatch.toc has reached main
+# after the commit that sets ## Version: 0.5.0 in Felwatch/Felwatch.toc has reached main
 git switch main && git pull
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.5.0
+git push origin v0.5.0
 ```
 
 The Release workflow (`.github/workflows/release.yml`) does the rest, in this order:
