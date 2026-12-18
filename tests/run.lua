@@ -606,6 +606,144 @@ test("Shadow Trance alerts with a sound, once", function()
     check(not onScreen(ns, "shadowTrance"), "proc gone")
 end)
 
+test("the proc sound can be Felwatch's own, the game's, or another addon's", function()
+    local ns = boot()
+    settle()
+    local function proc()
+        Mock.sounds = {}
+        Mock.AddAura("player", IDS.shadowTrance, { duration = 10 })
+        settle()
+        Mock.RemoveAura("player", "Shadow Trance")
+        settle()
+        return Mock.sounds[1], #Mock.sounds
+    end
+    equal(proc(), 3175, "the map ping, as before")
+    equal(Mock.soundChannel, "Master", "heard with sound effects turned down")
+
+    -- Felwatch's own sounds are files in the addon.
+    for _, sound in ipairs(ns.Sounds.own) do
+        local file = "Felwatch/" .. sound.file:match("^Interface\\AddOns\\Felwatch\\(.+)$"):gsub("\\", "/")
+        local handle = io.open(file, "rb")
+        check(handle, file .. " is missing")
+        check(handle:read(4) == "OggS", file .. " is an Ogg file")
+        handle:close()
+    end
+    ns.cfg.procSound = "felChime"
+    equal(proc(), "Interface\\AddOns\\Felwatch\\Media\\Sounds\\FelChime.ogg", "Fel chime")
+    ns.cfg.procSound = "raidWarning"
+    equal(proc(), 8959, "a game sound")
+
+    -- The list has the sets in order, each under a caption.
+    local headers, values = {}, {}
+    for _, choice in ipairs(ns.Sounds.Choices()) do
+        if choice.header then
+            headers[#headers + 1] = choice.header
+        else
+            values[choice[1]] = choice[2]
+        end
+    end
+    equal(table.concat(headers, ", "), "Felwatch, Game", "sets without other addons")
+    equal(values.felChime, "Fel chime", "own sound listed")
+    equal(values.mapPing, "Map ping", "game sound listed")
+
+    -- Another addon shares its sounds through LibSharedMedia.
+    Mock.ShareSounds({ ["Chat Blip"] = "Interface\\AddOns\\WIM\\Sounds\\chat.ogg" })
+    headers, values = {}, {}
+    for _, choice in ipairs(ns.Sounds.Choices()) do
+        if choice.header then
+            headers[#headers + 1] = choice.header
+        else
+            values[choice[1]] = choice[2]
+        end
+    end
+    equal(table.concat(headers, ", "), "Felwatch, Game, From your other addons", "sets")
+    equal(values["shared:Chat Blip"], "Chat Blip", "shared sound listed")
+    check(values["shared:None"] == nil, "SharedMedia's silent None is left out")
+    ns.cfg.procSound = "shared:Chat Blip"
+    equal(proc(), "Interface\\AddOns\\WIM\\Sounds\\chat.ogg", "another addon's sound")
+
+    -- That addon switched off: the default plays, and the choice is kept
+    -- for when it is back.
+    rawset(_G, "LibStub", nil)
+    equal(ns.Sounds.Current(), "mapPing", "falls back to the default")
+    equal(proc(), 3175, "the default plays")
+    equal(ns.cfg.procSound, "shared:Chat Blip", "the choice is kept")
+    ns.cfg.procSound = "fromALaterVersion"
+    equal(proc(), 3175, "an unknown sound plays the default")
+
+    ns.cfg.sound = false
+    local _, count = proc()
+    equal(count, 0, "silent when sound is off")
+end)
+
+test("options window: the proc sound list plays what is picked and scrolls when long", function()
+    local ns = boot()
+    Mock.ShareSounds({ ["IM"] = "a.ogg", ["iChat In"] = "b.ogg", ["iChat Out"] = "c.ogg", ["Chat Blip"] = "d.ogg" })
+    SlashCmdList.FELWATCH("")
+    local function find(label)
+        local found
+        for index = 1, #Mock.frames do
+            local object = Mock.frames[index]
+            if rawget(object, "label") == label and object:IsVisible() then
+                check(not found, label .. ": one only")
+                found = object
+            end
+        end
+        return found
+    end
+    find("General"):Click()
+    local field = find("Proc sound")
+    check(field, "the General page has a proc sound list")
+    check(field:IsVisible(), "and it is on show")
+
+    -- The play button plays the current choice.
+    Mock.sounds = {}
+    find("Play proc sound"):Click()
+    equal(Mock.sounds[1], 3175, "the map ping plays")
+
+    -- The list opens no taller than ten rows and scrolls for the rest.
+    field:Click()
+    local menu = field:GetParent().menu
+    check(menu:IsShown(), "list open")
+    check(menu:GetHeight() <= 8 + 10 * 26, "list height " .. menu:GetHeight())
+    check(find("Proc sound: Felwatch"), "the first set's caption is in view")
+    check(not find("Proc sound: Chat Blip"), "the last sound is scrolled out of view")
+    for _ = 1, 10 do
+        menu:GetScript("OnMouseWheel")(menu, -1)
+    end
+    check(find("Proc sound: Chat Blip"), "scrolled to the end")
+    check(not find("Proc sound: Felwatch"), "the top is out of view")
+    find("Proc sound: From your other addons"):Click()
+    check(menu:IsShown(), "a caption cannot be picked")
+    for _ = 1, 10 do
+        menu:GetScript("OnMouseWheel")(menu, 1)
+    end
+
+    -- Picking a sound keeps it and plays it, whether sound is on or not.
+    ns.cfg.sound = false
+    Mock.sounds = {}
+    find("Proc sound: Soul spark"):Click()
+    equal(ns.cfg.procSound, "soulSpark", "picked")
+    check(not menu:IsShown(), "list closed")
+    equal(Mock.sounds[1], "Interface\\AddOns\\Felwatch\\Media\\Sounds\\SoulSpark.ogg", "played as picked")
+
+    -- A sound far down the list: picked, shown in the well, and in view
+    -- when the list is opened again.
+    field:Click()
+    check(not find("Proc sound: Chat Blip"), "out of view at first")
+    for _ = 1, 10 do
+        menu:GetScript("OnMouseWheel")(menu, -1)
+    end
+    find("Proc sound: Chat Blip"):Click()
+    equal(ns.cfg.procSound, "shared:Chat Blip", "picked from another addon")
+    equal(Mock.sounds[#Mock.sounds], "d.ogg", "played as picked")
+    settle()
+    field:Click()
+    check(find("Proc sound: Chat Blip"), "the choice is in view when the list opens")
+    field:Click()
+    check(not menu:IsShown(), "a second click closes the list")
+end)
+
 test("Shadow Trance is inferred from an instant Shadow Bolt when hidden", function()
     local ns, world = boot({ setup = function(w) w.restricted = true end })
     Mock.SetCombat(true, true)
@@ -1731,6 +1869,8 @@ test("touches only the globals it is meant to", function()
         GetWeaponEnchantInfo = true, FelwatchDB = true,
         -- Defined only by UI addons that change the minimap's shape.
         GetMinimapShape = true,
+        -- Only there when another addon brings LibSharedMedia.
+        LibStub = true,
     }
     local unknown = {}
     for name in pairs(Mock.undefinedReads) do

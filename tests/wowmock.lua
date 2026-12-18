@@ -50,7 +50,7 @@ end
 local REGION = set [[
     SetPoint ClearAllPoints SetAllPoints SetSize SetWidth SetHeight GetWidth GetHeight GetSize
     Show Hide SetShown IsShown IsVisible SetAlpha GetAlpha SetParent GetParent GetName
-    CreateAnimationGroup GetCenter GetEffectiveScale SetScale GetScale
+    CreateAnimationGroup GetCenter GetEffectiveScale SetScale GetScale GetTop GetBottom
 ]]
 local VALID = {}
 VALID.Frame = set([[
@@ -536,7 +536,17 @@ local function install()
     _G.GetTime = function() return Mock.time end
     _G.time = function() return 1700000000 + math.floor(Mock.time) end
     _G.GetBuildInfo = function() return "1.60.1", "71427", "Dec 10 2026", 16001 end
-    _G.PlaySound = function(id) Mock.sounds[#Mock.sounds + 1] = id end
+    _G.PlaySound = function(id, channel)
+        Mock.sounds[#Mock.sounds + 1] = id
+        Mock.soundChannel = channel
+        return true
+    end
+    _G.PlaySoundFile = function(file, channel)
+        assert(type(file) == "string" or type(file) == "number", "PlaySoundFile needs a path or a file ID")
+        Mock.sounds[#Mock.sounds + 1] = file
+        Mock.soundChannel = channel
+        return true
+    end
     _G.Enum = { UITextureSliceMode = { Stretched = 0, Tiled = 1 } }
     _G.GetLocale = function() return "enUS" end
     _G.CreateColor = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
@@ -720,6 +730,8 @@ Mock.globalWrites = {}
 
 function Mock.Reset()
     setmetatable(_G, nil)
+    -- Another addon's library, put there by Mock.ShareSounds.
+    rawset(_G, "LibStub", nil)
     for name in pairs(Mock.globalWrites) do
         rawset(_G, name, nil)
     end
@@ -744,6 +756,40 @@ function Mock.Reset()
             rawset(globals, name, value)
         end,
     })
+end
+
+-- Another addon has brought LibSharedMedia and shares these sounds
+-- (name -> path). LibSharedMedia always lists its silent "None".
+function Mock.ShareSounds(sounds)
+    local names, media = { "None" }, { None = 1 }
+    for name, path in pairs(sounds) do
+        names[#names + 1] = name
+        media[name] = path
+    end
+    table.sort(names)
+    local lib = {}
+    function lib:List(kind)
+        assert(kind == "sound", "only sounds are shared here")
+        return names
+    end
+    function lib:Fetch(kind, name, noDefault)
+        assert(kind == "sound", "only sounds are shared here")
+        local value = media[name]
+        if value == nil and not noDefault then
+            return media.None
+        end
+        return value
+    end
+    rawset(_G, "LibStub", setmetatable({}, {
+        __call = function(_, major, silent)
+            if major == "LibSharedMedia-3.0" then
+                return lib
+            end
+            if not silent then
+                error("Cannot find a library instance of " .. tostring(major))
+            end
+        end,
+    }))
 end
 
 -- What the game does on its own: shows a slot's button while a matching

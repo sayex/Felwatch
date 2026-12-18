@@ -17,6 +17,7 @@ Core\Data.lua
 Core\Sense.lua
 Core\Trackers.lua
 UI\Theme.lua
+UI\Sounds.lua
 UI\Kit.lua
 UI\Effects.lua
 UI\Widget.lua

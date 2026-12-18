@@ -884,11 +884,18 @@ end
 
 ---------------------------------------------------------------------------
 -- Dropdown: a well showing the choice; a click opens a list below it.
--- choices: function returning { { value, label }, ... }
+-- choices: function returning { { value, label }, ... }. An entry
+-- { header = "Text" } is a caption that starts a set and cannot be picked.
+-- A long list shows MENU_ROWS entries at a time and scrolls with the wheel.
+-- options.preview: function(value). Puts a speaker button beside the well
+-- that plays the current choice, and plays each choice as it is picked.
 ---------------------------------------------------------------------------
 local openMenu
+local MENU_ROWS, MENU_ROW = 10, 26
 
-function Kit.Dropdown(parent, label, choices, get, set)
+function Kit.Dropdown(parent, label, choices, get, set, options)
+    options = options or {}
+    local preview = options.preview
     local holder = CreateFrame("Frame", nil, parent)
     holder:SetHeight(54)
     local text = Kit.Text(holder, 13, "regular", C.ink)
@@ -897,7 +904,7 @@ function Kit.Dropdown(parent, label, choices, get, set)
 
     local field = CreateFrame("Button", nil, holder)
     field:SetPoint("BOTTOMLEFT", 0, 0)
-    field:SetPoint("BOTTOMRIGHT", 0, 0)
+    field:SetPoint("BOTTOMRIGHT", preview and -36 or 0, 0)
     field:SetHeight(28)
     field.label = label
     field.felwatchSurface = "cover"
@@ -906,6 +913,8 @@ function Kit.Dropdown(parent, label, choices, get, set)
     line:SetAllPoints()
     local current = Kit.Text(field, 13, "bold")
     current:SetPoint("LEFT", 12, 0)
+    current:SetPoint("RIGHT", -30, 0)
+    current:SetWordWrap(false)
     -- Chevron: two short bars meeting at a point below them. A positive
     -- rotation turns a texture counter-clockwise.
     for index, angle in ipairs({ 40, -40 }) do
@@ -917,15 +926,54 @@ function Kit.Dropdown(parent, label, choices, get, set)
         Tint(bar, C.gold)
     end
 
-    local menu = CreateFrame("Frame", nil, field)
+    if preview then
+        local play = CreateFrame("Button", nil, holder)
+        play:SetSize(28, 28)
+        play:SetPoint("BOTTOMRIGHT", 0, 0)
+        play.label = "Play " .. label:lower()
+        play.felwatchSurface = "cover"
+        local fill = Kit.Shape(play, Media.bevel, "BACKGROUND", 0)
+        fill:SetAllPoints()
+        local edge = Kit.Shape(play, Media.edgeFine, "BORDER", 0)
+        edge:SetAllPoints()
+        local icon = play:CreateTexture(nil, "ARTWORK")
+        icon:SetTexture(Media.speaker)
+        icon:SetSize(18, 18)
+        icon:SetPoint("CENTER", 0, 0)
+        local function Paint(hovered)
+            Tint(fill, hovered and C.plateHover or C.plate)
+            Tint(edge, hovered and C.gold or C.goldDim)
+            Tint(icon, hovered and C.gold or C.cream)
+        end
+        play:SetScript("OnEnter", function() Paint(true) end)
+        play:SetScript("OnLeave", function() Paint(false) end)
+        play:SetScript("OnClick", function() preview(get()) end)
+        Paint(false)
+        holder.play = play
+    end
+
+    -- The list belongs to the window rather than the field, so a page that
+    -- scrolls cannot cut it off at its edge. It goes when the field does.
+    local window = holder
+    while window:GetParent() and window:GetParent() ~= UIParent do
+        window = window:GetParent()
+    end
+    local menu = CreateFrame("Frame", nil, window)
     menu:SetFrameStrata("FULLSCREEN_DIALOG")
-    menu:SetPoint("TOPLEFT", field, "BOTTOMLEFT", 0, -4)
-    menu:SetPoint("TOPRIGHT", field, "BOTTOMRIGHT", 0, -4)
+    menu:SetClampedToScreen(true)
     menu:EnableMouse(true)
+    menu:EnableMouseWheel(true)
     menu:Hide()
     Kit.Shape(menu, Media.round4, "BACKGROUND", 0, { 0.085, 0.066, 0.054, 0.98 }):SetAllPoints()
     Kit.Shape(menu, Media.edgeFine, "BORDER", 0, C.gold):SetAllPoints()
+    -- How far down a long list is: a slim gold bar along the right.
+    local thumb = Kit.Shape(menu, Media.round2, "OVERLAY", 0, { C.gold[1], C.gold[2], C.gold[3], 0.7 })
+    thumb:SetWidth(3)
+    thumb:Hide()
     local items = {}
+    -- What the list holds while it is open, and how many entries of it
+    -- are scrolled past.
+    local list, first = {}, 0
 
     local function Close()
         menu:Hide()
@@ -933,44 +981,114 @@ function Kit.Dropdown(parent, label, choices, get, set)
             openMenu = nil
         end
     end
+    field:SetScript("OnHide", Close)
+
+    -- Below the field, or above it when the screen ends first.
+    local function Place()
+        menu:ClearAllPoints()
+        local bottom, top, screen = field:GetBottom(), field:GetTop(), UIParent:GetTop()
+        if bottom and top and screen then
+            screen = screen * UIParent:GetEffectiveScale() / field:GetEffectiveScale()
+            if bottom - 4 - menu:GetHeight() < 0 and screen - top > bottom then
+                menu:SetPoint("BOTTOMLEFT", field, "TOPLEFT", 0, 4)
+                menu:SetPoint("BOTTOMRIGHT", field, "TOPRIGHT", 0, 4)
+                return
+            end
+        end
+        menu:SetPoint("TOPLEFT", field, "BOTTOMLEFT", 0, -4)
+        menu:SetPoint("TOPRIGHT", field, "BOTTOMRIGHT", 0, -4)
+    end
+
+    local function Row(index)
+        local item = items[index]
+        if item then
+            return item
+        end
+        item = CreateFrame("Button", nil, menu)
+        item:SetHeight(MENU_ROW)
+        item:SetPoint("TOPLEFT", 4, -4 - (index - 1) * MENU_ROW)
+        item:SetPoint("TOPRIGHT", -8, -4 - (index - 1) * MENU_ROW)
+        item.felwatchSurface = "cover"
+        item.wash = Kit.Shape(item, Media.round4, "BACKGROUND", 0, { 1, 0.9, 0.7, 0 })
+        item.wash:SetAllPoints()
+        item.text = Kit.Text(item, 13, "regular")
+        item.text:SetPoint("LEFT", 8, 0)
+        -- The caption over a set: small gold capitals on a faint rule.
+        item.caption = Kit.Text(item, 10, "bold", C.goldDim)
+        item.caption:SetPoint("BOTTOMLEFT", 8, 5)
+        item.rule = Kit.Rule(item, { C.goldDim[1], C.goldDim[2], C.goldDim[3], 0.45 }, "RIGHT")
+        item.rule:SetPoint("BOTTOMLEFT", 8, 2)
+        item.rule:SetPoint("BOTTOMRIGHT", -8, 2)
+        item:SetScript("OnEnter", function(self)
+            if not self.header then
+                self.wash:SetVertexColor(1, 0.9, 0.7, 0.09)
+            end
+        end)
+        item:SetScript("OnLeave", function(self) self.wash:SetVertexColor(1, 0.9, 0.7, 0) end)
+        item:SetScript("OnClick", function(self)
+            if self.header then
+                return
+            end
+            set(self.value)
+            Close()
+            Changed()
+            if preview then
+                preview(self.value)
+            end
+        end)
+        items[index] = item
+        return item
+    end
 
     local function Fill()
-        local list = choices()
-        for index, choice in ipairs(list) do
-            local item = items[index]
-            if not item then
-                item = CreateFrame("Button", nil, menu)
-                item:SetHeight(26)
-                item:SetPoint("TOPLEFT", 4, -4 - (index - 1) * 26)
-                item:SetPoint("TOPRIGHT", -4, -4 - (index - 1) * 26)
-                item.wash = Kit.Shape(item, Media.round4, "BACKGROUND", 0, { 1, 0.9, 0.7, 0 })
-                item.wash:SetAllPoints()
-                item.text = Kit.Text(item, 13, "regular")
-                item.text:SetPoint("LEFT", 8, 0)
-                item:SetScript("OnEnter", function(self) self.wash:SetVertexColor(1, 0.9, 0.7, 0.09) end)
-                item:SetScript("OnLeave", function(self) self.wash:SetVertexColor(1, 0.9, 0.7, 0) end)
-                item:SetScript("OnClick", function(self)
-                    set(self.value)
-                    Close()
-                    Changed()
-                end)
-                items[index] = item
-            end
-            item.value = choice[1]
-            item.label = label .. ": " .. choice[2]
-            item.text:SetText(choice[2])
-            if choice[1] == get() then
-                item.text:SetTextColor(Kit.Accent())
+        local shown = min(#list, MENU_ROWS)
+        first = max(0, min(first, #list - shown))
+        for index = 1, shown do
+            local choice = list[first + index]
+            local item = Row(index)
+            item.wash:SetVertexColor(1, 0.9, 0.7, 0)
+            if choice.header then
+                item.header, item.value = true, nil
+                item.label = label .. ": " .. choice.header
+                item.caption:SetText(choice.header:upper())
+                item.caption:Show()
+                item.rule:Show()
+                item.text:Hide()
             else
-                Kit.Color(item.text, C.cream)
+                item.header, item.value = nil, choice[1]
+                item.label = label .. ": " .. choice[2]
+                item.text:SetText(choice[2])
+                if choice[1] == get() then
+                    item.text:SetTextColor(Kit.Accent())
+                else
+                    Kit.Color(item.text, C.cream)
+                end
+                item.text:Show()
+                item.caption:Hide()
+                item.rule:Hide()
             end
             item:Show()
         end
-        for index = #list + 1, #items do
+        for index = shown + 1, #items do
             items[index]:Hide()
         end
-        menu:SetHeight(8 + #list * 26)
+        menu:SetHeight(8 + shown * MENU_ROW)
+        if #list > shown then
+            local track = shown * MENU_ROW
+            local size = max(20, track * shown / #list)
+            thumb:SetHeight(size)
+            thumb:ClearAllPoints()
+            thumb:SetPoint("TOPRIGHT", menu, "TOPRIGHT", -3, -4 - (track - size) * first / (#list - shown))
+            thumb:Show()
+        else
+            thumb:Hide()
+        end
     end
+
+    menu:SetScript("OnMouseWheel", function(_, delta)
+        first = first - delta * 3
+        Fill()
+    end)
 
     field:SetScript("OnEnter", function() Tint(line, C.gold) end)
     field:SetScript("OnLeave", function() Tint(line, C.goldDim) end)
@@ -982,22 +1100,33 @@ function Kit.Dropdown(parent, label, choices, get, set)
         if openMenu then
             openMenu:Hide()
         end
+        list = choices()
+        -- Open with the current choice in view, near the middle.
+        first = 0
+        for index, choice in ipairs(list) do
+            if not choice.header and choice[1] == get() and index > MENU_ROWS then
+                first = index - floor(MENU_ROWS / 2)
+            end
+        end
         Fill()
+        Place()
         menu:Show()
         openMenu = menu
     end)
 
     function holder.Sync()
         for _, choice in ipairs(choices()) do
-            if choice[1] == get() then
+            if not choice.header and choice[1] == get() then
                 current:SetText(choice[2])
             end
         end
         if menu:IsShown() then
+            list = choices()
             Fill()
         end
     end
     holder.Close = Close
+    holder.menu = menu
     return holder
 end
 

@@ -1,4 +1,4 @@
--- Felwatch: colour themes, shared textures and sounds.
+-- Felwatch: colour themes, shared textures and fonts.
 local _, ns = ...
 
 -- Textures from the game client, plus Felwatch's own, all drawn by
@@ -21,6 +21,7 @@ ns.Media = {
     shadow = MEDIA .. "Shadow.tga",
     check = MEDIA .. "Check.tga",
     gem = MEDIA .. "Gem.tga",
+    speaker = MEDIA .. "Speaker.tga",
     bevel = MEDIA .. "Bevel.tga",
     edgeFine = MEDIA .. "EdgeFine.tga",
     grain = MEDIA .. "Grain.tga",
@@ -155,21 +156,6 @@ do
         local text = warm:CreateFontString(nil, "OVERLAY")
         text:SetFont(path, 12, "")
         text:SetText("Felwatch")
-    end
-end
-
--- Sound kit IDs that exist in every client generation.
-local SOUNDS = {
-    proc = 3175,   -- map ping
-}
-
-function ns.PlaySound(kind)
-    if not (ns.cfg and ns.cfg.sound) then
-        return
-    end
-    local id = SOUNDS[kind]
-    if id and PlaySound then
-        pcall(PlaySound, id, "Master")
     end
 end
 
