@@ -1,14 +1,16 @@
 -- Felwatch: the quick setup shown on a first install.
 --
 -- A new user starts with a short list of features switched on and sees
--- one window that names every feature in a line. Ticking one shows a
--- sample of it on screen straight away. Everything else stays in /fw.
+-- one window that names every feature in a line, each with its icon and a
+-- tick box. Ticking one shows a sample of it on screen straight away.
+-- Everything else stays in /fw.
 local _, ns = ...
 
 local Setup = { rows = {} }
 ns.Setup = Setup
 
-local WIDTH, ROWS_TOP, PAD, ROW_GAP = 470, 112, 24, 4
+local WIDTH, PAD, ROW_GAP = 500, 20, 2
+local INTRO = "Each choice shows a sample on screen right away, and all of it can be changed later."
 local frame
 local waitingForCombat = false
 
@@ -39,10 +41,18 @@ local function SeedStarterSet()
     ns:Fire("SETTINGS_CHANGED")
 end
 
+-- The icon that stands for a feature: that of its first tracker.
+local function ModuleIcon(module)
+    for _, def in ipairs(ns.TrackerDefs) do
+        if def.id == module.trackers[1] then
+            return ns.Trackers.IconFor(def)
+        end
+    end
+    return ns.Media.question
+end
+
 local function Sync()
-    local r, g, b = ns.Kit.Accent()
-    frame.eyebrow:SetTextColor(r, g, b, 1)
-    frame.rule:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.7), CreateColor(r, g, b, 0))
+    frame.Paint()
     for _, row in pairs(Setup.rows) do
         row.Sync()
     end
@@ -52,48 +62,60 @@ end
 
 local function Build()
     local Kit, C = ns.Kit, ns.Kit.C
-    frame = Kit.Window("FelwatchSetup", WIDTH, 400)
+    frame = Kit.Window("FelwatchSetup", WIDTH, 400, {
+        title = "Welcome to Felwatch",
+        subtitle = "Quick setup: choose what you want on screen",
+    })
     -- Off to the left, so the samples in the middle of the screen stay visible.
     frame:SetPoint("LEFT", UIParent, "LEFT", 20, 0)
     frame.close:SetScript("OnClick", function() Setup.Close() end)
 
-    frame.eyebrow = Kit.Text(frame, 11, "bold")
-    frame.eyebrow:SetPoint("TOPLEFT", PAD, -22)
-    frame.eyebrow:SetText("QUICK SETUP")
-    local title = Kit.Text(frame, 28, "heading", C.text)
-    title:SetPoint("TOPLEFT", PAD, -38)
-    title:SetText("WELCOME TO FELWATCH")
-    local intro = Kit.Text(frame, 12, "regular", C.dim)
-    intro:SetPoint("TOPLEFT", PAD, -74)
-    intro:SetWidth(WIDTH - PAD * 2)
-    intro:SetText("Choose what you want on screen. Each choice shows a sample right away, and all of it can be changed later.")
-    frame.rule = Kit.Shape(frame, ns.Media.flat, "ARTWORK", 0)
-    frame.rule:SetPoint("TOPLEFT", PAD, -ROWS_TOP + 10)
-    frame.rule:SetSize(WIDTH - PAD * 2, 1)
+    -- The features are listed on a page of parchment, like the options.
+    local pageWidth = WIDTH - 28
+    local inner = pageWidth - PAD * 2
+    local paper = Kit.Page(frame)
+    paper:SetPoint("TOPLEFT", 14, -(Kit.HEADER + 10))
+    paper:SetWidth(pageWidth)
+    local intro = Kit.Text(paper, 12, "regular", C.inkDim)
+    intro:SetPoint("TOPLEFT", PAD, -16)
+    intro:SetWidth(inner)
+    intro:SetWordWrap(true)
+    intro:SetText(INTRO)
+    local y = 16 + Kit.WrappedHeight(intro, INTRO, inner, 12) + 8
+    local divider = Kit.Divider(paper, 10)
+    divider:SetPoint("TOPLEFT", PAD, -y)
+    divider:SetPoint("TOPRIGHT", -PAD, -y)
+    divider.Paint(C.bronze, 0.7, C.bronze[1], C.bronze[2], C.bronze[3])
+    y = y + 18
 
     -- Rows as tall as their wrapped descriptions; the window fits them.
-    local y = ROWS_TOP
     for _, module in ipairs(ns.Modules) do
-        local row = Kit.Toggle(frame, module.title, function()
+        local row = Kit.Toggle(paper, module.title, function()
             return ModuleOn(module)
         end, function(value)
             SetModule(module, value)
-        end, { hint = module.text })
+        end, { hint = module.text, icon = function() return ModuleIcon(module) end })
         row:SetPoint("TOPLEFT", PAD, -y)
-        row:SetWidth(WIDTH - PAD * 2)
-        row.Fit(WIDTH - PAD * 2)
+        row:SetWidth(inner)
+        row.Fit(inner)
         y = y + row:GetHeight() + ROW_GAP
         Setup.rows[module.id] = row
     end
-    frame:SetHeight(y + 70)
+    local pageHeight = y + 12
+    paper:SetHeight(pageHeight)
+    frame:SetHeight(Kit.HEADER + 10 + pageHeight + 58)
 
     Setup.done = Kit.Button(frame, "Done", function() Setup.Close() end, { width = 130, primary = true })
-    Setup.done:SetPoint("BOTTOMLEFT", PAD, 20)
+    Setup.done:SetPoint("BOTTOMLEFT", 16, 16)
     Setup.more = Kit.Button(frame, "All options", function()
         Setup.Close()
         ns.Options.Open()
     end, { width = 130 })
     Setup.more:SetPoint("LEFT", Setup.done, "RIGHT", 10, 0)
+    local again = Kit.Text(frame, 11, "regular", C.creamFaint)
+    again:SetPoint("BOTTOMRIGHT", -18, 24)
+    again:SetJustifyH("RIGHT")
+    again:SetText("/fw setup opens this again")
 
     frame.onShow = function()
         ns.SetPreview("setup", true)

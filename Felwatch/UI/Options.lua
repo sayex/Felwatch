@@ -1,9 +1,12 @@
 -- Felwatch: the options window.
 --
--- A sidebar on the left (brand, one entry per page, the active profile)
--- and the page on the right: a title, a line about it, and its settings
--- in cards over two columns that scroll when they run long. Built from
--- the parts in UI/Kit.lua.
+-- The cover carries the title, a sidebar of pages in two sets (Felwatch
+-- itself, and one page per frame) with the active profile under them, and
+-- a status line along the bottom. The page on the right is parchment: a
+-- title, a line about it, and its settings in sections over two columns
+-- that scroll when they run long. The first page is an overview: figures
+-- at a glance, the four frames with what each is set to, and the things
+-- done most often. Built from the parts in UI/Kit.lua.
 local _, ns = ...
 
 local Kit = ns.Kit
@@ -12,46 +15,81 @@ local C = Kit.C
 local Options = {}
 ns.Options = Options
 
-local WIDTH, HEIGHT = 880, 580
-local SIDEBAR, PAD, COLUMN_GAP, CARD_GAP = 200, 28, 16, 14
-local CONTENT_WIDTH = WIDTH - SIDEBAR - PAD * 2
+local WIDTH, HEIGHT = 900, 620
+local HEADER, FOOTER, SIDEBAR = Kit.HEADER, 28, 196
+-- The parchment, inside the cover.
+local PAGE_LEFT, PAGE_TOP = SIDEBAR + 6, HEADER + 10
+local PAGE_WIDTH, PAGE_HEIGHT = WIDTH - PAGE_LEFT - 14, HEIGHT - PAGE_TOP - FOOTER - 8
+-- What is written on it.
+local PAD, COLUMN_GAP, CARD_GAP = 26, 24, 18
+local CONTENT_WIDTH = PAGE_WIDTH - PAD * 2
 local COLUMN_WIDTH = (CONTENT_WIDTH - COLUMN_GAP) / 2
-local SCROLL_TOP, SCROLL_BOTTOM = 92, 20
+local SCROLL_TOP, SCROLL_BOTTOM = 92, 18
+local TILE_HEIGHT, TILE_GAP = 66, 10
+
+-- The sidebar's two sets of pages.
+local NAV = {
+    { title = "Felwatch", pages = { "overview", "general", "profiles" } },
+    { title = "Frames", pages = { "reminders", "target", "procs", "status" } },
+}
 
 local frame
-local pages, pageOrder, navButtons = {}, {}, {}
+local pages, navButtons = {}, {}
 local currentPage
-local sidebarAccent, profileName
+local profileName
 
 local function SpellIcon(key)
     local spell = ns.Spells[key]
     return spell and spell.icon or ns.Media.question
 end
 
+local SelectPage
+
 ---------------------------------------------------------------------------
 -- Pages
 ---------------------------------------------------------------------------
 local function NewPage(id, title, description, icon)
     local page = CreateFrame("Frame", nil, frame)
-    page:SetPoint("TOPLEFT", SIDEBAR + PAD, 0)
-    page:SetSize(CONTENT_WIDTH, HEIGHT)
+    -- Above the parchment, whatever order the client draws siblings in.
+    page:SetFrameLevel(frame.paper:GetFrameLevel() + 1)
+    page:SetPoint("TOPLEFT", PAGE_LEFT + PAD, -PAGE_TOP)
+    page:SetSize(CONTENT_WIDTH, PAGE_HEIGHT)
     page:Hide()
+    page.title, page.icon = title, icon
+    page.felwatchSurface = "paper"
 
-    local heading = Kit.Text(page, 26, "heading", C.text)
-    heading:SetPoint("TOPLEFT", 0, -24)
-    heading:SetText(title:upper())
-    local about = Kit.Text(page, 12, "regular", C.dim)
-    about:SetPoint("TOPLEFT", 0, -60)
-    about:SetWidth(CONTENT_WIDTH - 40)
+    local heading = Kit.Text(page, 24, "title", C.ink)
+    heading:SetPoint("TOPLEFT", 0, -20)
+    heading:SetText(title)
+    local about = Kit.Text(page, 12, "regular", C.inkDim)
+    about:SetPoint("TOPLEFT", 1, -52)
+    about:SetWidth(CONTENT_WIDTH - 60)
     about:SetWordWrap(false)
     about:SetText(description)
+    local emblem = Kit.RingIcon(page, 44)
+    emblem:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, -18)
+    emblem.SetIcon(icon)
+    local divider = Kit.Divider(page, 10)
+    divider:SetPoint("TOPLEFT", 0, -74)
+    divider:SetPoint("TOPRIGHT", 0, -74)
+    divider.Paint(C.bronze, 0.7, C.bronze[1], C.bronze[2], C.bronze[3])
 
-    page.scroll = Kit.Scroll(page, CONTENT_WIDTH, HEIGHT - SCROLL_TOP - SCROLL_BOTTOM)
+    page.scroll = Kit.Scroll(page, CONTENT_WIDTH, PAGE_HEIGHT - SCROLL_TOP - SCROLL_BOTTOM)
     page.scroll:SetPoint("TOPLEFT", 0, -SCROLL_TOP)
     page.columns = { {}, {} }
     page.cards = {}
+    page.top = 0
 
-    -- A card in one of the two columns.
+    -- A block across both columns, above them.
+    function page:Wide(block)
+        block:ClearAllPoints()
+        block:SetPoint("TOPLEFT", self.scroll.child, "TOPLEFT", 0, -self.top)
+        self.top = self.top + block:GetHeight() + CARD_GAP
+        self.cards[#self.cards + 1] = block
+        return block
+    end
+
+    -- A section in one of the two columns.
     function page:Card(cardTitle, column)
         local card = Kit.Card(self.scroll.child, cardTitle, COLUMN_WIDTH)
         local list = self.columns[column]
@@ -60,11 +98,11 @@ local function NewPage(id, title, description, icon)
         return card
     end
 
-    -- Stacks the cards of each column; the scroll area takes the taller.
+    -- Stacks the sections of each column; the scroll area takes the taller.
     function page:Layout()
         local tallest = 0
         for column, list in ipairs(self.columns) do
-            local y = 0
+            local y = self.top
             for _, card in ipairs(list) do
                 card:ClearAllPoints()
                 card:SetPoint("TOPLEFT", self.scroll.child, "TOPLEFT", (column - 1) * (COLUMN_WIDTH + COLUMN_GAP), -y)
@@ -82,7 +120,6 @@ local function NewPage(id, title, description, icon)
     end
 
     pages[id] = page
-    pageOrder[#pageOrder + 1] = { id = id, title = title, icon = icon }
     return page
 end
 
@@ -97,6 +134,167 @@ local function Seconds(value)
     return ("%s s"):format(tostring(value))
 end
 
+local STYLE_CHOICES = { { "icons", "Icons" }, { "orbs", "Orbs" }, { "bars", "Bars" }, { "text", "Text" } }
+local SHOW_CHOICES = { { "always", "Always" }, { "combat", "Combat" }, { "nocombat", "No combat" } }
+local GROW_CHOICES = {
+    { "CENTER", "Centre" }, { "RIGHT", "Right" }, { "LEFT", "Left" }, { "DOWN", "Down" }, { "UP", "Up" },
+}
+local GROUP_ICONS = { reminders = "demonArmor", target = "corruption", procs = "shadowTrance" }
+
+local function GroupIcon(id)
+    return id == "status" and ns.Sense.ShardIcon() or SpellIcon(GROUP_ICONS[id])
+end
+
+local function Named(choices, value)
+    for _, choice in ipairs(choices) do
+        if choice[1] == value then
+            return choice[2]
+        end
+    end
+    return tostring(value)
+end
+
+-- How many of a group's trackers are switched on, and how many it has.
+-- Without a group: of all of them.
+local function CountTrackers(groupId)
+    local on, total = 0, 0
+    for _, def in ipairs(ns.TrackerDefs) do
+        if not groupId or def.group == groupId then
+            total = total + 1
+            if ns.cfg.trackers[def.id] ~= false then
+                on = on + 1
+            end
+        end
+    end
+    return on, total
+end
+
+---------------------------------------------------------------------------
+-- Overview
+---------------------------------------------------------------------------
+local SHOWN_WHEN = { always = "always shown", combat = "in combat", nocombat = "out of combat" }
+
+-- One of the four frames: what it is set to, and a way to its page.
+local function FrameRow(parent, id)
+    local info = ns.GroupInfo[id]
+    local row = CreateFrame("Button", nil, parent)
+    row:SetHeight(44)
+    row.label = "Open " .. info.title
+    local wash = Kit.RowHover(row)
+    local icon = Kit.RingIcon(row, 32)
+    icon:SetPoint("LEFT", row, "LEFT", 0, 0)
+    local title = Kit.Text(row, 13, "bold", C.ink)
+    title:SetPoint("TOPLEFT", 42, -7)
+    title:SetText(info.title)
+    local summary = Kit.Text(row, 11, "regular", C.inkDim)
+    summary:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -3)
+    summary:SetWordWrap(false)
+    -- Chevron: two short bars meeting at a point, towards the page.
+    local chevron = {}
+    for index, angle in ipairs({ -45, 45 }) do
+        local bar = row:CreateTexture(nil, "ARTWORK")
+        bar:SetTexture(ns.Media.flat)
+        bar:SetSize(7, 1.6)
+        bar:SetPoint("RIGHT", row, "RIGHT", -4, index == 1 and 2.2 or -2.2)
+        bar:SetRotation(math.rad(angle))
+        chevron[index] = bar
+    end
+
+    function row.Fit(width)
+        summary:SetWidth(width - 42 - 22)
+    end
+
+    function row.Sync()
+        local cfg = ns.cfg.groups[id]
+        local on, total = CountTrackers(id)
+        icon.SetIcon(GroupIcon(id))
+        icon.SetOn(cfg.enabled and on > 0)
+        if not cfg.enabled then
+            summary:SetText("Switched off")
+        else
+            summary:SetText(("%s, %s, %d of %d on"):format(Named(STYLE_CHOICES, cfg.style),
+                SHOWN_WHEN[cfg.show] or cfg.show, on, total))
+        end
+        Kit.Color(title, cfg.enabled and C.ink or C.inkDim)
+        for _, bar in ipairs(chevron) do
+            bar:SetVertexColor(C.bronze[1], C.bronze[2], C.bronze[3], 0.9)
+        end
+    end
+
+    row:SetScript("OnEnter", function() wash.Set(true) end)
+    row:SetScript("OnLeave", function() wash.Set(false) end)
+    row:SetScript("OnClick", function() SelectPage(id, true) end)
+    return row
+end
+
+local function BuildOverview()
+    local page = NewPage("overview", "Overview", "What Felwatch is watching on this character, and where to change it.",
+        Kit.ICON)
+
+    -- Figures at a glance.
+    local row = CreateFrame("Frame", nil, page.scroll.child)
+    row:SetSize(CONTENT_WIDTH, TILE_HEIGHT)
+    local tileWidth = (CONTENT_WIDTH - 3 * TILE_GAP) / 4
+    local tiles = {}
+    for index = 1, 4 do
+        tiles[index] = Kit.Tile(row, tileWidth, TILE_HEIGHT)
+        tiles[index]:SetPoint("TOPLEFT", (index - 1) * (tileWidth + TILE_GAP), 0)
+    end
+    function row:Sync()
+        local shards = ns.Sense.Shards()
+        tiles[1].Set(ns.Sense.ShardIcon(), "Soul Shards", tostring(shards), "in your bags")
+        local on, total = CountTrackers()
+        tiles[2].Set(SpellIcon("corruption"), "Trackers", ("%d / %d"):format(on, total), "switched on")
+        local shown = 0
+        for _, id in ipairs(ns.GroupOrder) do
+            if ns.cfg.groups[id].enabled then
+                shown = shown + 1
+            end
+        end
+        tiles[3].Set(SpellIcon("demonArmor"), "Frames", ("%d / %d"):format(shown, #ns.GroupOrder), "switched on")
+        tiles[4].Set("Interface\\Icons\\INV_Misc_Note_01", "Profile", ns.profileName or "", "in use", true)
+    end
+    page:Wide(row)
+    -- Soul Shards come and go while the window is open.
+    local since = 0
+    page:SetScript("OnUpdate", function(_, elapsed)
+        since = since + elapsed
+        if since >= 1 then
+            since = 0
+            row:Sync()
+        end
+    end)
+
+    local frames = page:Card("Frames", 1)
+    for _, id in ipairs(ns.GroupOrder) do
+        frames:Add(FrameRow(frames, id), 2)
+    end
+
+    local arrange = page:Card("Arrange", 2)
+    arrange:Add(Kit.Note(arrange, "While this window is open every frame is outlined on screen with samples in it. "
+        .. "Drag one to move it."))
+    arrange:Add(Kit.ButtonRow(arrange, {
+        { "Quick setup", function() ns.Setup.Open() end, { primary = true } },
+        { "Reset positions", function() ns.ResetPositions() end },
+    }), 6)
+
+    local commands = page:Card("Commands", 2)
+    for _, entry in ipairs({
+        { "/fw", "Open or close this window." },
+        { "/fw setup", "Choose which features are on." },
+        { "/fw unlock", "Show the frames and drag them." },
+        { "/fw lock", "Lock the frames in place." },
+        { "/fw debug", "Report what the game lets Felwatch see." },
+    }) do
+        commands:Add(Kit.Pair(commands, entry[1], entry[2]), 0)
+    end
+
+    page:Layout()
+end
+
+---------------------------------------------------------------------------
+-- General
+---------------------------------------------------------------------------
 local function BuildGeneral()
     local page = NewPage("general", "General", "How Felwatch looks and behaves everywhere.",
         "Interface\\Icons\\INV_Misc_Gear_01")
@@ -114,11 +312,7 @@ local function BuildGeneral()
     end))
     frames:Add(Kit.Slider(frames, "Overall scale", 0.5, 2, 0.05, function() return cfg().scale end, function(value)
         ns.cfg.scale = value
-    end, Percent), 10)
-    frames:Add(Kit.ButtonRow(frames, {
-        { "Reset positions", function() ns.ResetPositions() end },
-        { "Quick setup", function() ns.Setup.Open() end },
-    }))
+    end, Percent))
 
     local look = page:Card("Look", 1)
     local themes = {}
@@ -130,10 +324,17 @@ local function BuildGeneral()
         ns.cfg.theme = value
     end))
 
-    local behaviour = page:Card("Behaviour", 2)
-    behaviour:Add(Kit.Toggle(behaviour, "Sound on proc alerts", function() return cfg().sound end, function(value)
+    local sound = page:Card("Sound", 1)
+    sound:Add(Kit.Toggle(sound, "Sound on proc alerts", function() return cfg().sound end, function(value)
         ns.cfg.sound = value
     end))
+    sound:Add(Kit.Dropdown(sound, "Proc sound", ns.Sounds.Choices, ns.Sounds.Current, function(value)
+        ns.cfg.procSound = value
+    end, { preview = ns.Sounds.Play }), 8)
+    sound:Add(Kit.Note(sound, "Picking a sound plays it. Sounds that your other addons share are at the end "
+        .. "of the list."))
+
+    local behaviour = page:Card("Behaviour", 2)
     behaviour:Add(Kit.Toggle(behaviour, "Hide reminders while resting", function() return cfg().hideResting end,
         function(value) ns.cfg.hideResting = value end, { hint = "In cities and inns, out of combat." }))
     behaviour:Add(Kit.Toggle(behaviour, "Target trackers only in combat", function() return cfg().targetCombatOnly end,
@@ -151,17 +352,12 @@ local function BuildGeneral()
     page:Layout()
 end
 
-local STYLE_CHOICES = { { "icons", "Icons" }, { "orbs", "Orbs" }, { "bars", "Bars" }, { "text", "Text" } }
-local SHOW_CHOICES = { { "always", "Always" }, { "combat", "Combat" }, { "nocombat", "No combat" } }
-local GROW_CHOICES = {
-    { "CENTER", "Centre" }, { "RIGHT", "Right" }, { "LEFT", "Left" }, { "DOWN", "Down" }, { "UP", "Up" },
-}
-local GROUP_ICONS = { reminders = "demonArmor", target = "corruption", procs = "shadowTrance" }
-
+---------------------------------------------------------------------------
+-- One page per frame
+---------------------------------------------------------------------------
 local function BuildGroup(id)
     local info = ns.GroupInfo[id]
-    local icon = id == "status" and ns.Sense.ShardIcon() or SpellIcon(GROUP_ICONS[id])
-    local page = NewPage(id, info.title, info.hint, icon)
+    local page = NewPage(id, info.title, info.hint, GroupIcon(id))
     local cfg = function() return ns.cfg.groups[id] end
 
     local display = page:Card("Display", 1)
@@ -179,7 +375,7 @@ local function BuildGroup(id)
     end), 8)
     display:Add(Kit.Toggle(display, "Captions", function() return cfg().labels end, function(value)
         cfg().labels = value
-    end))
+    end, { hint = "The word that says what to do: Missing, Create, Apply." }))
     display:Add(Kit.Toggle(display, "Timers", function() return cfg().timers end, function(value)
         cfg().timers = value
     end))
@@ -188,6 +384,23 @@ local function BuildGroup(id)
         display:Add(Kit.Toggle(display, "Sparkle when missing", function() return cfg().sparkle end, function(value)
             cfg().sparkle = value
         end))
+    end
+
+    display:Add(Kit.Toggle(display, "Icons beside text", function() return cfg().textIcons ~= false end,
+        function(value) cfg().textIcons = value end,
+        { hint = "In the Text style. Off shows the words alone." }))
+
+    -- The user's own words for each tracker in this group.
+    local wording = page:Card("Wording", 1)
+    wording:Add(Kit.Note(wording, "Your own words for a tracker, in place of its name on a line or a bar. "
+        .. "Leave one empty for the usual name."))
+    for _, def in ipairs(ns.TrackerDefs) do
+        if def.group == id then
+            local trackerId = def.id
+            wording:Add(Kit.Input(wording, def.title, function() return ns.Phrase(trackerId) or "" end,
+                function(value) ns.SetPhrase(trackerId, value) end,
+                { placeholder = function() return def.title end }), 2)
+        end
     end
 
     local size = page:Card("Size", 2)
@@ -204,7 +417,7 @@ local function BuildGroup(id)
         cfg().alpha = value
     end, Percent))
 
-    -- One switch per tracker in this group, with its icon.
+    -- One tick box per tracker in this group, with its icon.
     local spells = page:Card(id == "status" and "Trackers" or "Spells", 2)
     for _, def in ipairs(ns.TrackerDefs) do
         if def.group == id then
@@ -218,6 +431,9 @@ local function BuildGroup(id)
     page:Layout()
 end
 
+---------------------------------------------------------------------------
+-- Profiles
+---------------------------------------------------------------------------
 local function BuildProfiles()
     local page = NewPage("profiles", "Profiles",
         "A profile holds every setting and position. Each character remembers its own.",
@@ -273,7 +489,7 @@ local function SaveWindowPosition()
     PlaceWindow()
 end
 
-local function SelectPage(id, animate)
+function SelectPage(id, animate)
     local changed = currentPage ~= id
     currentPage = id
     for pageId, page in pairs(pages) do
@@ -293,11 +509,8 @@ local function Restyle()
     if not frame then
         return
     end
-    local r, g, b = Kit.Accent()
-    sidebarAccent:SetGradient("HORIZONTAL", CreateColor(r, g, b, 0.7), CreateColor(r, g, b, 0))
+    frame.Paint()
     profileName:SetText(ns.profileName or "")
-    frame.version:SetTextColor(r, g, b, 0.9)
-    frame.setup.Sync()
     for _, button in pairs(navButtons) do
         button.Sync()
     end
@@ -307,63 +520,80 @@ local function Restyle()
 end
 
 local function BuildSidebar()
-    local side = Kit.Shape(frame, ns.Media.roundLeft8, "BACKGROUND", -6, C.sidebar)
-    side:SetPoint("TOPLEFT", 0, 0)
-    side:SetPoint("BOTTOMLEFT", 0, 0)
-    side:SetWidth(SIDEBAR)
-    local edge = Kit.Shape(frame, ns.Media.flat, "BORDER", 1, C.divider)
-    edge:SetPoint("TOPLEFT", SIDEBAR, -1)
-    edge:SetPoint("BOTTOMLEFT", SIDEBAR, 1)
-    edge:SetWidth(1)
+    -- A shade over the hide, and a hairline where the sidebar ends.
+    local shade = frame:CreateTexture(nil, "BACKGROUND", nil, -6)
+    shade:SetTexture(ns.Media.flat)
+    shade:SetPoint("TOPLEFT", 5, -(HEADER + 1))
+    shade:SetPoint("BOTTOMLEFT", 5, FOOTER)
+    shade:SetWidth(SIDEBAR - 5)
+    shade:SetVertexColor(0, 0, 0, 0.26)
 
-    -- Brand
-    local logo = Kit.Icon(frame, 30)
-    logo:SetPoint("TOPLEFT", 20, -22)
-    logo:SetTexture("Interface\\Icons\\INV_Misc_Gem_Amethyst_02")
-    local name = Kit.Text(frame, 22, "heading", C.text)
-    name:SetPoint("TOPLEFT", logo, "TOPRIGHT", 10, 1)
-    name:SetText("FELWATCH")
-    frame.version = Kit.Text(frame, 11, "bold")
-    frame.version:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 1, -1)
-    frame.version:SetText("v" .. ns.version .. "  ·  Warlock")
-    sidebarAccent = Kit.Shape(frame, ns.Media.flat, "ARTWORK", 0)
-    sidebarAccent:SetPoint("TOPLEFT", 20, -68)
-    sidebarAccent:SetSize(SIDEBAR - 40, 1)
-
-    for index, entry in ipairs(pageOrder) do
-        local button = Kit.NavItem(frame, entry.title, entry.icon, SIDEBAR)
-        button:SetPoint("TOPLEFT", 0, -84 - (index - 1) * 36)
-        button:SetScript("OnClick", function() SelectPage(entry.id, true) end)
-        navButtons[entry.id] = button
+    local y = HEADER + 14
+    for _, set in ipairs(NAV) do
+        local label = Kit.NavLabel(frame, set.title, SIDEBAR)
+        label:SetPoint("TOPLEFT", 0, -y)
+        y = y + 24
+        for _, id in ipairs(set.pages) do
+            local page = pages[id]
+            local button = Kit.NavItem(frame, page.title, page.icon, SIDEBAR)
+            button:SetPoint("TOPLEFT", 0, -y)
+            button:SetScript("OnClick", function() SelectPage(id, true) end)
+            navButtons[id] = button
+            y = y + 34
+        end
+        y = y + 10
     end
 
-    -- Footer: the active profile and the quick setup.
-    frame.setup = Kit.Button(frame, "Quick setup", function() ns.Setup.Open() end,
-        { width = SIDEBAR - 40, height = 28 })
-    frame.setup:SetPoint("BOTTOMLEFT", 20, 18)
-    local profileLabel = Kit.Text(frame, 10, "bold", C.faint)
-    profileLabel:SetPoint("BOTTOMLEFT", frame.setup, "TOPLEFT", 0, 24)
-    profileLabel:SetText("PROFILE")
-    profileName = Kit.Text(frame, 13, "bold", C.text)
-    profileName:SetPoint("TOPLEFT", profileLabel, "BOTTOMLEFT", 0, -3)
-    profileName:SetWidth(SIDEBAR - 40)
+    -- The active profile, at the foot of the sidebar.
+    local profileLabel = Kit.NavLabel(frame, "Profile", SIDEBAR)
+    profileLabel:SetPoint("BOTTOMLEFT", 0, FOOTER + 34)
+    profileName = Kit.Text(frame, 13, "bold", C.cream)
+    profileName:SetPoint("BOTTOMLEFT", 18, FOOTER + 12)
+    profileName:SetWidth(SIDEBAR - 36)
     profileName:SetWordWrap(false)
 end
 
+-- The status line along the bottom of the cover.
+local function BuildFooter()
+    local line = Kit.Rule(frame, { C.goldDim[1], C.goldDim[2], C.goldDim[3], 0.4 })
+    line:SetPoint("BOTTOMLEFT", 10, FOOTER)
+    line:SetPoint("BOTTOMRIGHT", -10, FOOTER)
+    local version = Kit.Text(frame, 11, "regular", C.creamFaint)
+    version:SetPoint("BOTTOMLEFT", 18, 10)
+    version:SetText("Felwatch " .. ns.version)
+    local hint = Kit.Text(frame, 11, "regular", C.creamDim)
+    hint:SetPoint("BOTTOM", frame, "BOTTOM", 40, 10)
+    hint:SetJustifyH("CENTER")
+    hint:SetText("Drag the outlined frames on screen to move them")
+    local saved = Kit.Text(frame, 11, "regular", C.creamFaint)
+    saved:SetPoint("BOTTOMRIGHT", -18, 10)
+    saved:SetJustifyH("RIGHT")
+    saved:SetText("Changes are saved as you make them")
+end
+
 local function Build()
-    frame = Kit.Window("FelwatchOptions", WIDTH, HEIGHT)
+    frame = Kit.Window("FelwatchOptions", WIDTH, HEIGHT, {
+        title = ns.title,
+        subtitle = "Warlock upkeep at a glance",
+    })
     PlaceWindow()
     frame:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
         SaveWindowPosition()
     end)
 
+    frame.paper = Kit.Page(frame)
+    frame.paper:SetPoint("TOPLEFT", PAGE_LEFT, -PAGE_TOP)
+    frame.paper:SetSize(PAGE_WIDTH, PAGE_HEIGHT)
+
+    BuildOverview()
     BuildGeneral()
     for _, id in ipairs(ns.GroupOrder) do
         BuildGroup(id)
     end
     BuildProfiles()
     BuildSidebar()
+    BuildFooter()
 
     -- While the window is open every frame carries a sample and an
     -- outline, and can be dragged.
@@ -381,7 +611,7 @@ local function Build()
     if type(UISpecialFrames) == "table" then
         table.insert(UISpecialFrames, "FelwatchOptions")
     end
-    currentPage = "general"
+    currentPage = "overview"
 end
 
 local function Ready()
@@ -425,7 +655,7 @@ local function RegisterWithGame()
         return
     end
     local panel = CreateFrame("Frame")
-    local text = Kit.Text(panel, 14, "regular", C.text)
+    local text = Kit.Text(panel, 14, "regular", C.cream)
     text:SetPoint("TOPLEFT", 16, -16)
     text:SetText("Felwatch has its own options window.")
     local open = Kit.Button(panel, "Open Felwatch options", function() Options.Toggle() end, { width = 220 })

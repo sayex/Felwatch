@@ -89,16 +89,18 @@ local function NewGroup(id)
     handle:EnableMouse(true)
     handle:RegisterForDrag("LeftButton")
     handle:Hide()
-    -- A soft accent wash with a rounded outline, and the group's name on a
-    -- solid badge above it, readable over nameplates and the world.
+    -- A soft accent wash inside a fine outline, and the group's name on a
+    -- small gilded plate above it, readable over nameplates and the world.
     handle.fill = ns.Shape(handle, ns.Media.round4, "BACKGROUND")
     handle.fill:SetPoint("TOPLEFT", -4, 4)
     handle.fill:SetPoint("BOTTOMRIGHT", 4, -4)
-    handle.line = ns.Shape(handle, ns.Media.line4, "BORDER")
+    handle.line = ns.Shape(handle, ns.Media.edgeFine, "BORDER")
     handle.line:SetAllPoints(handle.fill)
-    handle.badge = ns.Shape(handle, ns.Media.round4, "ARTWORK")
+    handle.badge = ns.Shape(handle, ns.Media.bevel, "ARTWORK")
     handle.badge:SetHeight(18)
     handle.badge:SetPoint("BOTTOM", handle.fill, "TOP", 0, 3)
+    handle.badgeLine = ns.Shape(handle, ns.Media.edgeFine, "ARTWORK", 1)
+    handle.badgeLine:SetAllPoints(handle.badge)
     handle.title = handle:CreateFontString(nil, "OVERLAY")
     ns.SetFont(handle.title, 11, false, "bold")
     handle.title:SetPoint("CENTER", handle.badge, "CENTER", 0, 0)
@@ -152,12 +154,14 @@ end
 function Group:ApplyHandle()
     local handle = self.handle
     local r, g, b = unpack(ns.Theme().accent)
+    local plate, gold = ns.Kit.C.plate, ns.Kit.C.gold
     handle.fill:SetVertexColor(r, g, b, 0.10)
-    handle.line:SetVertexColor(r, g, b, 0.85)
-    handle.badge:SetVertexColor(r, g, b, 0.95)
+    handle.line:SetVertexColor(r, g, b, 0.95)
+    handle.badge:SetVertexColor(plate[1], plate[2], plate[3], 0.96)
+    handle.badgeLine:SetVertexColor(gold[1], gold[2], gold[3], 1)
     handle.title:SetText(ns.GroupInfo[self.id].title:upper())
-    handle.title:SetTextColor(0.05, 0.05, 0.05, 1)
-    handle.badge:SetWidth((handle.title:GetStringWidth() or 60) + 16)
+    handle.title:SetTextColor(gold[1], gold[2], gold[3], 1)
+    handle.badge:SetWidth((handle.title:GetStringWidth() or 60) + 18)
     handle:SetShown(ns.arranging == true)
 end
 

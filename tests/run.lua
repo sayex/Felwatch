@@ -606,6 +606,144 @@ test("Shadow Trance alerts with a sound, once", function()
     check(not onScreen(ns, "shadowTrance"), "proc gone")
 end)
 
+test("the proc sound can be Felwatch's own, the game's, or another addon's", function()
+    local ns = boot()
+    settle()
+    local function proc()
+        Mock.sounds = {}
+        Mock.AddAura("player", IDS.shadowTrance, { duration = 10 })
+        settle()
+        Mock.RemoveAura("player", "Shadow Trance")
+        settle()
+        return Mock.sounds[1], #Mock.sounds
+    end
+    equal(proc(), 3175, "the map ping, as before")
+    equal(Mock.soundChannel, "Master", "heard with sound effects turned down")
+
+    -- Felwatch's own sounds are files in the addon.
+    for _, sound in ipairs(ns.Sounds.own) do
+        local file = "Felwatch/" .. sound.file:match("^Interface\\AddOns\\Felwatch\\(.+)$"):gsub("\\", "/")
+        local handle = io.open(file, "rb")
+        check(handle, file .. " is missing")
+        check(handle:read(4) == "OggS", file .. " is an Ogg file")
+        handle:close()
+    end
+    ns.cfg.procSound = "felChime"
+    equal(proc(), "Interface\\AddOns\\Felwatch\\Media\\Sounds\\FelChime.ogg", "Fel chime")
+    ns.cfg.procSound = "raidWarning"
+    equal(proc(), 8959, "a game sound")
+
+    -- The list has the sets in order, each under a caption.
+    local headers, values = {}, {}
+    for _, choice in ipairs(ns.Sounds.Choices()) do
+        if choice.header then
+            headers[#headers + 1] = choice.header
+        else
+            values[choice[1]] = choice[2]
+        end
+    end
+    equal(table.concat(headers, ", "), "Felwatch, Game", "sets without other addons")
+    equal(values.felChime, "Fel chime", "own sound listed")
+    equal(values.mapPing, "Map ping", "game sound listed")
+
+    -- Another addon shares its sounds through LibSharedMedia.
+    Mock.ShareSounds({ ["Chat Blip"] = "Interface\\AddOns\\WIM\\Sounds\\chat.ogg" })
+    headers, values = {}, {}
+    for _, choice in ipairs(ns.Sounds.Choices()) do
+        if choice.header then
+            headers[#headers + 1] = choice.header
+        else
+            values[choice[1]] = choice[2]
+        end
+    end
+    equal(table.concat(headers, ", "), "Felwatch, Game, From your other addons", "sets")
+    equal(values["shared:Chat Blip"], "Chat Blip", "shared sound listed")
+    check(values["shared:None"] == nil, "SharedMedia's silent None is left out")
+    ns.cfg.procSound = "shared:Chat Blip"
+    equal(proc(), "Interface\\AddOns\\WIM\\Sounds\\chat.ogg", "another addon's sound")
+
+    -- That addon switched off: the default plays, and the choice is kept
+    -- for when it is back.
+    rawset(_G, "LibStub", nil)
+    equal(ns.Sounds.Current(), "mapPing", "falls back to the default")
+    equal(proc(), 3175, "the default plays")
+    equal(ns.cfg.procSound, "shared:Chat Blip", "the choice is kept")
+    ns.cfg.procSound = "fromALaterVersion"
+    equal(proc(), 3175, "an unknown sound plays the default")
+
+    ns.cfg.sound = false
+    local _, count = proc()
+    equal(count, 0, "silent when sound is off")
+end)
+
+test("options window: the proc sound list plays what is picked and scrolls when long", function()
+    local ns = boot()
+    Mock.ShareSounds({ ["IM"] = "a.ogg", ["iChat In"] = "b.ogg", ["iChat Out"] = "c.ogg", ["Chat Blip"] = "d.ogg" })
+    SlashCmdList.FELWATCH("")
+    local function find(label)
+        local found
+        for index = 1, #Mock.frames do
+            local object = Mock.frames[index]
+            if rawget(object, "label") == label and object:IsVisible() then
+                check(not found, label .. ": one only")
+                found = object
+            end
+        end
+        return found
+    end
+    find("General"):Click()
+    local field = find("Proc sound")
+    check(field, "the General page has a proc sound list")
+    check(field:IsVisible(), "and it is on show")
+
+    -- The play button plays the current choice.
+    Mock.sounds = {}
+    find("Play proc sound"):Click()
+    equal(Mock.sounds[1], 3175, "the map ping plays")
+
+    -- The list opens no taller than ten rows and scrolls for the rest.
+    field:Click()
+    local menu = field:GetParent().menu
+    check(menu:IsShown(), "list open")
+    check(menu:GetHeight() <= 8 + 10 * 26, "list height " .. menu:GetHeight())
+    check(find("Proc sound: Felwatch"), "the first set's caption is in view")
+    check(not find("Proc sound: Chat Blip"), "the last sound is scrolled out of view")
+    for _ = 1, 10 do
+        menu:GetScript("OnMouseWheel")(menu, -1)
+    end
+    check(find("Proc sound: Chat Blip"), "scrolled to the end")
+    check(not find("Proc sound: Felwatch"), "the top is out of view")
+    find("Proc sound: From your other addons"):Click()
+    check(menu:IsShown(), "a caption cannot be picked")
+    for _ = 1, 10 do
+        menu:GetScript("OnMouseWheel")(menu, 1)
+    end
+
+    -- Picking a sound keeps it and plays it, whether sound is on or not.
+    ns.cfg.sound = false
+    Mock.sounds = {}
+    find("Proc sound: Soul spark"):Click()
+    equal(ns.cfg.procSound, "soulSpark", "picked")
+    check(not menu:IsShown(), "list closed")
+    equal(Mock.sounds[1], "Interface\\AddOns\\Felwatch\\Media\\Sounds\\SoulSpark.ogg", "played as picked")
+
+    -- A sound far down the list: picked, shown in the well, and in view
+    -- when the list is opened again.
+    field:Click()
+    check(not find("Proc sound: Chat Blip"), "out of view at first")
+    for _ = 1, 10 do
+        menu:GetScript("OnMouseWheel")(menu, -1)
+    end
+    find("Proc sound: Chat Blip"):Click()
+    equal(ns.cfg.procSound, "shared:Chat Blip", "picked from another addon")
+    equal(Mock.sounds[#Mock.sounds], "d.ogg", "played as picked")
+    settle()
+    field:Click()
+    check(find("Proc sound: Chat Blip"), "the choice is in view when the list opens")
+    field:Click()
+    check(not menu:IsShown(), "a second click closes the list")
+end)
+
 test("Shadow Trance is inferred from an instant Shadow Bolt when hidden", function()
     local ns, world = boot({ setup = function(w) w.restricted = true end })
     Mock.SetCombat(true, true)
@@ -803,6 +941,169 @@ test("every style draws every state in every group", function()
     end
     Mock.SetCombat(true, true)
     Mock.Advance(2)
+end)
+
+test("on screen a tracker is plain until it wants attention", function()
+    local ns = boot()
+    settle()
+    local widget = ns.UI.groups.reminders.widgets.armor
+    check(onScreen(ns, "armor"), "armor missing")
+    local function coloured(color, status, what)
+        local r, g, b = ns.StatusColor(status)
+        check(color and color[1] == r and color[2] == g and color[3] == b, what)
+    end
+
+    -- Missing: a coloured edge, and the icon washed red but not greyed.
+    check(widget.edge:IsShown() and not widget.ring:IsShown(), "a missing square tracker has a coloured edge")
+    coloured(widget.edge.color, "missing", "the edge is the colour of missing")
+    local wash = widget.icon.color
+    check(wash[1] > wash[2] and wash[1] > wash[3], "its icon is washed red")
+    check(not widget.icon:IsDesaturated(), "but not greyed")
+    equal(widget.plate.color[1] + widget.plate.color[2] + widget.plate.color[3], 0, "the edge of the icon is black")
+    equal(widget.center.font, ns.Media.font, "the time is in the game's font")
+
+    -- Running out: the edge and the time take that colour, the icon is itself.
+    Mock.AddAura("player", IDS.demonArmor, { duration = 60 })
+    settle()
+    equal(state(ns, "armor").status, "expiring", "armor running out")
+    check(widget.edge:IsShown(), "a tracker running out has a coloured edge")
+    coloured(widget.edge.color, "expiring", "the edge is the colour of running out")
+    coloured(widget.center.textColor, "expiring", "and so is the time")
+    equal(widget.icon.color[2], 1, "the icon is no longer washed")
+
+    -- All is well: no colour at all.
+    ns.cfg.groups.target.style = "icons"
+    ns:Fire("SETTINGS_CHANGED")
+    Mock.SetTarget(hostile())
+    Mock.AddAura("target", IDS.corruption, { duration = 18, harmful = true })
+    settle()
+    local corruption = ns.UI.groups.target.widgets.corruption
+    equal(state(ns, "corruption").status, "active", "corruption ticking")
+    check(not corruption.edge:IsShown() and not corruption.ring:IsShown(), "a tracker that is fine has no colour round it")
+    equal(corruption.icon.color[2], 1, "nor on its icon")
+    equal(corruption.center.textColor[1], ns.Theme().text[1], "and its time is plain")
+
+    -- A proc is an alert in itself, in the theme's colour.
+    ns.cfg.groups.procs.style = "icons"
+    ns:Fire("SETTINGS_CHANGED")
+    Mock.AddAura("player", IDS.shadowTrance, { duration = 10 })
+    settle()
+    local proc = ns.UI.groups.procs.widgets.shadowTrance
+    check(onScreen(ns, "shadowTrance") and proc.edge:IsShown(), "a proc has a coloured edge")
+    coloured(proc.edge.color, "active", "in the theme's colour")
+
+    -- A round tracker has a ring instead, always in the status colour.
+    ns.cfg.groups.procs.style, ns.cfg.groups.target.style = "orbs", "orbs"
+    ns:Fire("SETTINGS_CHANGED")
+    settle()
+    check(proc.ring:IsShown() and not proc.edge:IsShown(), "a round proc has a ring and no edge")
+    check(corruption.ring:IsShown() and not corruption.edge:IsShown(), "so has a round tracker that is fine")
+    coloured(corruption.ring.color, "active", "its ring is in the theme's colour")
+end)
+
+test("text style: the icons can be left out and a tracker given your own words", function()
+    local ns = boot()
+    local cfg = ns.cfg.groups.reminders
+    cfg.style = "text"
+    ns:Fire("SETTINGS_CHANGED")
+    SlashCmdList.FELWATCH("")
+    settle()
+    -- The first control of a kind with this label; each frame's page has
+    -- its own, and Reminders is built first.
+    local function control(kind, label)
+        for index = 1, #Mock.frames do
+            local object = Mock.frames[index]
+            if object.kind == kind and rawget(object, "label") == label then
+                return object
+            end
+        end
+        error("no " .. kind .. " labelled " .. label, 2)
+    end
+    control("Button", "Reminders"):Click()
+    local widget = ns.UI.groups.reminders.widgets.armor
+    check(onScreen(ns, "armor"), "armor on screen")
+    check(widget.body:IsShown(), "the icon is there to begin with")
+    local usual = widget.label:GetText()
+    check(usual ~= "", "it goes by its name")
+    equal(widget.value:GetText(), "Missing", "followed by the usual word")
+
+    -- Words alone.
+    control("Button", "Icons beside text"):Click()
+    equal(cfg.textIcons, false, "switched off on the frame's page")
+    settle()
+    check(not widget.body:IsShown(), "the icon is gone")
+    equal(widget.label.points[1].relativeTo, widget.frame, "the words start at the frame's edge")
+    check(not widget.sparkle.on, "no stars without an icon to run round")
+    equal(widget.label:GetText(), usual, "the words are the same")
+
+    -- Your own words, typed on the frame's page.
+    local field = control("EditBox", "Demon Armor")
+    field:SetFocus()
+    field:SetText("  Armor up!  ")
+    field.scripts.OnEnterPressed(field)
+    check(not field:HasFocus(), "Enter leaves the field")
+    equal(ns.cfg.phrases.armor, "Armor up!", "kept, without the spaces round it")
+    equal(field:GetText(), "Armor up!", "the field shows what was kept")
+    settle()
+    equal(widget.label:GetText(), "Armor up!", "the tracker says it")
+    equal(widget.value:GetText(), "Missing", "with the usual word after it")
+
+    -- Captions off: your words and nothing else.
+    cfg.labels = false
+    ns:Fire("SETTINGS_CHANGED")
+    settle()
+    equal(widget.value:GetText(), "", "captions off leaves the word out")
+
+    -- A bar carries them too.
+    cfg.style = "bars"
+    ns:Fire("SETTINGS_CHANGED")
+    settle()
+    equal(widget.label:GetText(), "Armor up!", "a bar says it too")
+    check(widget.body:IsShown(), "a bar keeps its icon")
+
+    -- Escape puts back what was there; emptying gives the name back.
+    field:SetFocus()
+    field:SetText("oops")
+    field.scripts.OnEscapePressed(field)
+    equal(ns.cfg.phrases.armor, "Armor up!", "Escape keeps the old words")
+    equal(field:GetText(), "Armor up!", "and shows them again")
+    field:SetFocus()
+    field:SetText("")
+    field.scripts.OnEnterPressed(field)
+    equal(ns.cfg.phrases.armor, nil, "emptied")
+    settle()
+    equal(widget.label:GetText(), usual, "back to its name")
+
+    -- Both are settings like any other: kept across a reload.
+    ns.SetPhrase("pet", "Summon something")
+    local reloaded = boot({ saved = FelwatchDB })
+    equal(reloaded.Phrase("pet"), "Summon something", "words survive a reload")
+    equal(reloaded.cfg.groups.reminders.textIcons, false, "and so does leaving the icons out")
+    equal(reloaded.cfg.groups.target.textIcons, true, "other frames keep theirs")
+end)
+
+test("a reworded tracker keeps its words while the game draws it", function()
+    local ns = boot({ engine = true })
+    ns.cfg.groups.target.style = "text"
+    ns.SetPhrase("corruption", "Rot")
+    ns:Fire("SETTINGS_CHANGED")
+    settle()
+    local reworded, usual = 0, 0
+    for _, text in ipairs(Mock.fontStrings) do
+        if text.text == "Rot" then
+            reworded = reworded + 1
+            check(not rawget(text, "engineOwned"), "the game is not handed a reworded name to write over")
+        elseif text.text == "Immolate" and rawget(text, "engineOwned") then
+            usual = usual + 1
+        end
+    end
+    check(reworded >= 2, "the views drawn by the game carry the words: " .. reworded)
+    check(usual >= 1, "a tracker with its usual name still has it written by the game")
+    -- In a fight, with the auras hidden, it is the game that shows it.
+    Mock.SetTarget(hostile())
+    Mock.SetCombat(true, true)
+    settle()
+    equal(drawn(ns, "corruption"), "missing", "the game draws the reworded tracker")
 end)
 
 test("timers count down on screen and estimates are marked", function()
@@ -1090,7 +1391,7 @@ test("options pages fit inside the window and scroll when they run long", functi
             check(child, "every scroll area has content")
             check(child.width <= scroll.width + 0.01, "content no wider than its scroll area")
             local page = scroll.parent
-            local top = -scroll.points[1].y
+            local top = -(page.points[1].y + scroll.points[1].y)
             local left = page.points[1].x + scroll.points[1].x
             check(left + scroll.width <= window.width + 0.01, "scroll area inside the window's width")
             check(top + scroll.height <= window.height + 0.01, "scroll area inside the window's height")
@@ -1112,6 +1413,131 @@ test("options pages fit inside the window and scroll when they run long", functi
     check(scrolls >= 6, "one scroll area per page: " .. scrolls)
     check(cards >= 15, "cards found: " .. cards)
     check(scrolling >= 1, "the longest pages scroll")
+end)
+
+test("options window opens on an overview of the frames", function()
+    local ns = boot()
+    SlashCmdList.FELWATCH("")
+    -- A text that is on screen right now, by what it says.
+    local function showing(value)
+        for _, text in ipairs(Mock.fontStrings) do
+            if text.text == value and text:IsVisible() then
+                return true
+            end
+        end
+        return false
+    end
+    local function button(label)
+        for index = 1, #Mock.frames do
+            local object = Mock.frames[index]
+            if object.kind == "Button" and rawget(object, "label") == label then
+                return object
+            end
+        end
+        error("no button labelled " .. label, 2)
+    end
+    check(showing("Overview"), "opens on the overview")
+    check(showing("4"), "Soul Shards counted")
+    check(showing("16 / 16"), "every tracker counted as on")
+    check(showing("4 / 4"), "every frame counted as on")
+    check(showing("Default"), "active profile named")
+    check(showing("Icons, always shown, 6 of 6 on"), "reminders summed up")
+    check(showing("Bars, always shown, 5 of 5 on"), "target summed up")
+
+    -- The figures follow the settings.
+    ns.cfg.trackers.armor = false
+    ns.cfg.groups.target.enabled = false
+    ns.cfg.groups.procs.show = "combat"
+    ns:Fire("SETTINGS_CHANGED")
+    check(showing("15 / 16") and showing("3 / 4"), "figures follow the settings")
+    check(showing("Icons, always shown, 5 of 6 on"), "a tracker switched off is counted out")
+    check(showing("Switched off"), "a frame switched off says so")
+    check(showing("Orbs, in combat, 4 of 4 on"), "when a frame shows is named")
+
+    -- Soul Shards come and go while the window is open.
+    Mock.SetBag({ { id = SOUL_SHARD } })
+    Mock.Advance(1.5)
+    check(showing("1") and not showing("4"), "the shard count keeps up with the bags")
+
+    -- A frame's row opens its page, and the sidebar leads back.
+    button("Open Target"):Click()
+    check(showing(ns.GroupInfo.target.hint), "the row opens the frame's page")
+    check(not showing("15 / 16"), "the overview is put away")
+    button("Overview"):Click()
+    check(showing("15 / 16"), "and comes back from the sidebar")
+    -- Quick setup is one click away.
+    button("Quick setup"):Click()
+    check(ns.Setup.IsOpen(), "quick setup opens from the overview")
+end)
+
+test("the cover is written in gold and cream, the page in ink", function()
+    local ns = boot({ fresh = true })
+    SlashCmdList.FELWATCH("")
+    check(ns.Options.IsOpen() and ns.Setup.IsOpen(), "both windows are open")
+    -- What a text is read against: the nearest part that says so.
+    local function surface(object)
+        object = rawget(object, "parent")
+        while object do
+            local tag = rawget(object, "felwatchSurface")
+            if tag then
+                return tag
+            end
+            object = rawget(object, "parent")
+        end
+        return nil
+    end
+    local onAccent = ns.Kit.C.onAccent
+    for _, theme in ipairs(ns.ThemeOrder) do
+        ns.cfg.theme = theme
+        ns:Fire("SETTINGS_CHANGED")
+        local counted = { cover = 0, paper = 0 }
+        for _, text in ipairs(Mock.fontStrings) do
+            local tag, color = surface(text), text.textColor
+            if tag and (text.text or "") ~= "" then
+                check(color, ("%q has no colour"):format(text.text))
+                local light = 0.30 * color[1] + 0.59 * color[2] + 0.11 * color[3]
+                if tag == "paper" then
+                    check(light < 0.4, ("%s: %q is too pale for the page"):format(theme, text.text))
+                elseif not (color[1] == onAccent[1] and color[2] == onAccent[2] and color[3] == onAccent[3]) then
+                    -- Dark text is right only on an accent fill.
+                    check(light > 0.5, ("%s: %q is too dark for the cover"):format(theme, text.text))
+                end
+                counted[tag] = counted[tag] + 1
+            end
+        end
+        check(counted.cover >= 40, theme .. ": texts on the cover: " .. counted.cover)
+        check(counted.paper >= 100, theme .. ": texts on the page: " .. counted.paper)
+    end
+end)
+
+test("every texture and font Felwatch draws with is in the addon", function()
+    local ns = boot({ fresh = true })
+    SlashCmdList.FELWATCH("")
+    local prefix = "Interface\\AddOns\\Felwatch\\"
+    local seen, count = {}, 0
+    local function there(path)
+        if type(path) == "string" and path:sub(1, #prefix) == prefix and not seen[path] then
+            seen[path] = true
+            local file = "Felwatch/" .. path:sub(#prefix + 1):gsub("\\", "/")
+            local handle = io.open(file, "rb")
+            check(handle, file .. " is missing")
+            handle:close()
+            count = count + 1
+        end
+    end
+    for _, texture in ipairs(Mock.textures) do
+        there(texture.texture)
+    end
+    for _, text in ipairs(Mock.fontStrings) do
+        there(text.font)
+    end
+    for _, path in pairs(ns.Media) do
+        there(path)
+    end
+    for _, path in pairs(ns.Media.fonts) do
+        there(path)
+    end
+    check(count >= 17, "files checked: " .. count)
 end)
 
 test("no text in Felwatch's windows is cut off", function()
@@ -1443,6 +1869,8 @@ test("touches only the globals it is meant to", function()
         GetWeaponEnchantInfo = true, FelwatchDB = true,
         -- Defined only by UI addons that change the minimap's shape.
         GetMinimapShape = true,
+        -- Only there when another addon brings LibSharedMedia.
+        LibStub = true,
     }
     local unknown = {}
     for name in pairs(Mock.undefinedReads) do
