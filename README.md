@@ -6,7 +6,7 @@ Felwatch keeps the things a Warlock has to maintain in view: armor, demon, stone
 
 It was built for the combat addon restrictions of the modern client, so it keeps working in combat, in battlegrounds and in the open world. See [How it works in combat](#how-it-works-in-combat).
 
-> **Status: 0.4.0, an early release.** Felwatch runs in WoW: Forever, and its logic is covered by automated tests against a simulated client. It has seen little real play so far, especially in combat. Expect rough edges, and please report them with the output of `/fw debug`.
+> **Status: 0.5.0, an early release.** Felwatch runs in WoW: Forever, and its logic is covered by automated tests against a simulated client. It has seen little real play so far, especially in combat. Expect rough edges, and please report them with the output of `/fw debug`.
 
 ## What it tracks
 
@@ -35,36 +35,53 @@ The first time a Warlock logs in with Felwatch installed, a quick setup window o
 
 Ticking a feature shows a sample of it on screen straight away, so you can see what you are choosing. **Done** saves your choices and the window does not come back. Pressing Escape only postpones it until the next login, and if you log in during a fight it waits until the fight is over.
 
-`/fw setup` opens the same window again at any time. For finer control, every spell has its own switch on its frame's page of the options (Reminders, Target, Procs, Status), next to that frame's look.
+`/fw setup` opens the same window again at any time. For finer control, every spell has its own tick box on its frame's page of the options (Reminders, Target, Procs, Status), next to that frame's look.
 
 ## Look and feel
 
 Each of the four groups is its own frame with its own settings.
 
-- **Styles:** Icons (square, with a pulsing glow), Orbs (round, with a soft glowing halo), Bars (icon, name and a draining timer bar) or Text (one compact line per tracker).
+- **Styles:** Icons (square, with a pulsing glow), Orbs (round, in a thin ring, with a soft glowing halo), Bars (icon, name and a draining timer bar) or Text (one compact line per tracker).
 - **Themes:** Fel, Shadow, Ember, Soul and Mono.
 - **Layout:** size, bar width, spacing, opacity, grow direction, captions and timers per group, plus an overall scale.
+- **Words alone:** in the Text style a group can leave its icons out and show only the words.
+- **Your own wording:** every tracker can be given your own words in place of its name, on its frame's page: "Armor up!" for Demon Armor, say. They show on a line of text and on a bar. The word that follows a name (Missing, Create, Apply) is a caption; with captions off, your words stand alone, with the time when there is one.
 - **Visibility:** each group can be shown always, only in combat or only out of combat.
 - **Profiles:** settings and positions are stored in profiles; each character remembers which one it uses.
 
-Colours carry the meaning everywhere: the theme's accent colour for healthy, amber for running out, red for missing, grey for idle.
+On screen the trackers are drawn as plainly as the game's own buttons, in the manner of WeakAuras and EverAuras: the spell icon with a thin black edge and its time in the game's font, large and outlined. A tracker that is fine carries no colour. Colour means it wants you: an edge, a glow and the time in amber for running out; an edge and a glow in red for missing, with the icon washed red as well; the theme's colour for a proc. Rings and bars are always in the status colour (the theme's for healthy, amber, red, grey for idle), and bars use the game's own bar texture.
 
-The options window (`/fw`) follows the look of current WoW: Forever addons:
-- a dark window with soft rounded corners;
-- a sidebar of pages, and each page's settings in cards;
-- switches, sliders and segmented choices in place of tick boxes and arrows;
-- theme swatches you click;
-- a switch with its spell icon for every tracker, on the page of the frame it belongs to.
+The options window (`/fw`) is a grimoire:
+- a cover of dark hide in a gilded frame, with the title in the game's own lettering;
+- a parchment page inside it, written in ink, with its settings in sections over two columns;
+- a sidebar of pages in two sets, Felwatch itself and one page per frame, with spell icons in gilded rings;
+- tick boxes, sliders with a cut stone for a thumb, and segmented choices, each in a dark well so the theme's colour reads on the page;
+- a cut stone per theme that you click, and a tick box with its spell icon for every tracker, on the page of the frame it belongs to;
+- a status line along the bottom.
 
-Text in Felwatch uses the Barlow typeface.
+It opens on an **Overview**: your Soul Shards, how many trackers and frames are on and the active profile at a glance, each of the four frames with what it is set to (click one to open its page), the quick setup and the slash commands.
 
-Anything missing also sparkles: small stars run round its icon until it is dealt with. Sparkles are on for Reminders and Status. They are off for Target, where effects are missing on every new enemy. Each frame's page has a switch for it.
+The theme tints the windows as well as the trackers: the hide of the cover, the stone in the header, the ticks and the sliders all take its colour.
+
+Titles use the game's own font; the rest of the text in Felwatch uses the Barlow typeface.
+
+Anything missing also sparkles: small stars run round its icon until it is dealt with. Sparkles are on for Reminders and Status. They are off for Target, where effects are missing on every new enemy. Each frame's page has a tick box for it.
+
+## Sound
+
+A proc alert plays a sound as it appears. Choose which one under **General → Sound** in the options. Picking a sound plays it, and the speaker button beside the list plays it again.
+
+- **Felwatch's own:** Fel chime, Soul spark, Crystal ping, Shadow gong and Heartbeat, made for Felwatch.
+- **The game's:** Map ping (the default), Raid warning, Ready check, Alarm clock, Whisper, Auction bell, Quest complete and Level up.
+- **Your other addons':** any sound another addon shares through LibSharedMedia is listed at the end, while that addon is loaded. If that addon is switched off later, the map ping plays until it is back, and your choice is kept.
+
+Sounds play through the master channel, so you hear them even with the game's sound effects turned down. **Sound on proc alerts** turns them off.
 
 ## Moving the frames
 
 Open the options window with `/fw`. While it is open, every group is outlined and labelled and carries sample content for all of its trackers, so you see each one at its full size. Drag each one where you want it, and close the window when you are done.
 
-Samples of trackers that are switched off are drawn faded, and a group that is switched off is labelled "(off)". They show how it would look with them on, and disappear when the window closes. The window opens at the left edge and remembers where you drag it.
+Trackers and groups that are switched off stay out of sight, here too. The samples disappear when the window closes. The window opens at the left edge and remembers where you drag it.
 
 You can also move the frames without the window:
 
@@ -150,7 +167,7 @@ Other limits in this version:
 
 ## Development
 
-The addon is plain Lua with no libraries. Layout:
+The addon is plain Lua with no libraries of its own. It reads LibSharedMedia only when another addon has loaded it, to offer that addon's sounds. Layout:
 
 ```
 Felwatch/
@@ -162,7 +179,8 @@ Felwatch/
   Core/Trackers.lua   turns that into one display state per tracker
   Core/Commands.lua   slash commands
   UI/Theme.lua        themes, fonts and shared media
-  UI/Kit.lua          the parts the windows are built from
+  UI/Sounds.lua       the sounds a proc alert can make
+  UI/Kit.lua          the parts the windows are built from: cover, page, controls
   UI/Effects.lua      animations
   UI/Widget.lua       one tracker on screen, in any style
   UI/Engine.lua       displays the game draws while it hides auras
@@ -170,19 +188,32 @@ Felwatch/
   UI/Options.lua      the options window
   UI/Setup.lua        the quick setup shown on a first install
   UI/Minimap.lua      the minimap button
-  Media/              interface shapes (TGA) and the Barlow fonts
+  Media/              interface artwork (TGA) and the Barlow fonts
+  Media/Sounds/       Felwatch's own alert sounds (Ogg Vorbis)
 tests/
-tools/
-  make_media.py       draws the interface shapes in Media/
   wowmock.lua         a stand-in for the game client
   run.lua             the test scenarios
+tools/
+  make_media.py       draws the interface artwork in Media/
+  make_sounds.py      makes the alert sounds in Media/Sounds/
+  font_metrics.py     measures the fonts for the text-fit test
 ```
 
-The rounded shapes in `Felwatch/Media` are white and are tinted by the addon. They are drawn by a script rather than by hand, so after changing one, run it again from the repository root:
+The artwork in `Felwatch/Media` is original to Felwatch and is drawn by a script rather than by hand, with no image library, so the files come out the same on every machine. Some pieces are white shapes that the addon tints (the cut stone, the tick, the plate of a button, a fine metal outline); the rest are painted (the parchment, the gilded window frame, the ring round an icon, the well a control sits in, the corner ornament). After changing one, run the script again from the repository root:
 
 ```bash
 python3 tools/make_media.py
 ```
+
+The sounds in `Felwatch/Media/Sounds` are original too. A script builds each one from plain tones (bells, plucks, a heartbeat) and needs ffmpeg with libvorbis to write them:
+
+```bash
+python3 tools/make_sounds.py
+```
+
+To add a sound of your own, put an `.ogg` file in `Felwatch/Media/Sounds` and give it a line in the `OWN` list at the top of `UI/Sounds.lua`. The game has to be restarted, not just reloaded, before it finds a new file.
+
+The windows use two palettes: gold and cream on the cover, ink on the page. A test fails if pale text ends up on the parchment or dark text on the cover, in any theme; another checks that every texture and font the addon draws with is in the addon folder.
 
 A test checks that no single-line text in Felwatch's windows is cut off. It measures each text with Barlow's real character widths, kept in `tests/fontmetrics.lua`. If the fonts change, regenerate that file (it needs Pillow):
 
@@ -193,6 +224,16 @@ python3 tools/font_metrics.py
 Animations change only position and transparency. A Scale animation on a frame holding masked textures blew a proc's glow up to the size of the screen in the Forever client. A test fails if one is ever created.
 
 Adding a tracker for an existing kind of thing is usually a matter of adding the spell to `Core/Data.lua` and a line to `ns.TrackerDefs`.
+
+### Branches
+
+```
+main  <-  development  <-  feature branches
+```
+
+- `development` is the default branch. Work is done on a feature branch and reaches `development` through a pull request.
+- `main` holds what has been released. It is only updated by a pull request from `development`; a required check fails any pull request into `main` that comes from another branch.
+- Both branches are protected: nobody pushes to them directly, the repository owner included, and the tests have to pass before a pull request can be merged.
 
 ### Running the tests
 
@@ -209,9 +250,10 @@ They load the addon into a mock client and walk it through real situations, incl
 Pushing a version tag publishes the addon to CurseForge and as a GitHub release:
 
 ```bash
-# after setting ## Version: 0.4.0 in Felwatch/Felwatch.toc and committing it
-git tag v0.4.0
-git push origin v0.4.0
+# after the commit that sets ## Version: 0.5.0 in Felwatch/Felwatch.toc has reached main
+git switch main && git pull
+git tag v0.5.0
+git push origin v0.5.0
 ```
 
 The Release workflow (`.github/workflows/release.yml`) does the rest, in this order:
@@ -227,6 +269,8 @@ It needs a CurseForge API token in the repository secret `CF_API_TOKEN`. A tag w
 Spell data and API behaviour were taken from the [Warcraft Wiki](https://warcraft.wiki.gg/wiki/World_of_Warcraft:_Forever) and from Blizzard's interface source as mirrored at [Gethe/wow-ui-source](https://github.com/Gethe/wow-ui-source/tree/forever).
 
 The way Felwatch keeps working while auras are hidden, by handing the display to Blizzard's aura container, and in particular the layout trick that shows a *missing* aura, comes from [EverAuras](https://github.com/Hackblarvest/EverAuras) by Hackblarvest (GPL-2.0), a fork of [WeakAuras 2](https://github.com/WeakAuras/WeakAuras2) by way of [M33kAuras](https://github.com/m33shoq/M33kAuras). EverAuras proved the approach in the game; Felwatch's implementation of it is in `UI/Engine.lua`.
+
+The plain look of the on-screen trackers (a thin black edge, the time in the game's font, colour only for what wants attention) follows WeakAuras and EverAuras.
 
 The Barlow typeface is by Jeremy Tribby and the Barlow Project Authors, under the SIL Open Font License 1.1 (`Felwatch/Media/Fonts/OFL.txt`). The fonts ship unmodified.
 

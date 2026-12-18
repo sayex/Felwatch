@@ -2,10 +2,20 @@
 --
 -- A single widget can draw itself in every style, so changing the style of
 -- a group is a relayout rather than a rebuild:
---   icons  square icon, coloured frame, glow when it needs attention
---   orbs   round icon inside a ring, with a soft glowing halo
+--   icons  square icon, a glow and a coloured edge when it needs attention
+--   orbs   round icon in a thin ring, with a soft glowing halo
 --   bars   icon plus a timer bar with name and time
---   text   compact line: small icon, name, time
+--   text   compact line: small icon, name, time; or the words alone
+--
+-- On screen a tracker is drawn as plainly as the game's own buttons, in
+-- the manner of WeakAuras and EverAuras: the spell icon with a black
+-- pixel round it and its time in the game's font, large and outlined.
+-- One that is fine carries no colour. Colour is kept for what wants
+-- attention: an edge and a glow in the status colour, the time in that
+-- colour, and a missing spell's icon washed red like a button the game
+-- will not let you press. Rings and bars are always in the status colour,
+-- and bars use the game's own bar texture. The game-drawn displays in
+-- UI/Engine.lua are built from this same widget, so they look the same.
 local _, ns = ...
 
 local FX = ns.FX
@@ -19,9 +29,14 @@ ns.Widget = Widget
 
 local CAPTION_HEIGHT = 13
 
+-- On-screen text is in the game's font, outlined.
+local function Font(text, size)
+    ns.SetFont(text, size, true, "title")
+end
+
 local function NewText(parent, layer)
     local text = parent:CreateFontString(nil, layer or "OVERLAY")
-    ns.SetFont(text, 10)
+    Font(text, 10)
     text:SetWordWrap(false)
     return text
 end
@@ -49,12 +64,13 @@ function Widget.New(parent)
     self.haloDisc:SetBlendMode("BLEND")
     self.haloDisc:SetAllPoints()
 
-    -- Icon on a coloured plate; the plate showing around it is the frame
+    -- Icon on a black plate; the plate showing round it is its edge
     local body = CreateFrame("Frame", nil, frame)
     body:SetFrameLevel(level + 2)
     self.body = body
     self.plate = body:CreateTexture(nil, "BACKGROUND")
     self.plate:SetTexture(Media.flat)
+    self.plate:SetVertexColor(0, 0, 0)
     self.plate:SetAllPoints()
     self.icon = body:CreateTexture(nil, "ARTWORK")
 
@@ -89,22 +105,37 @@ function Widget.New(parent)
     Try(cooldown.SetSwipeColor, cooldown, 0, 0, 0, 0.72)
     self.cooldown = cooldown
 
-    -- Timer bar
+    -- Over the icon and its swipe: the coloured edge of a square tracker
+    -- that wants attention, and the ring of a round one.
+    local trim = CreateFrame("Frame", nil, body)
+    trim:SetAllPoints()
+    trim:SetFrameLevel(level + 4)
+    self.edge = ns.Shape(trim, Media.iconEdge, "ARTWORK")
+    self.edge:SetAllPoints()
+    self.edge:Hide()
+    self.ring = trim:CreateTexture(nil, "ARTWORK")
+    self.ring:SetTexture(Media.ringThin)
+    self.ring:SetAllPoints()
+
+    -- Timer bar: the game's own bar texture over a dark back that reaches
+    -- a pixel past it, as an edge.
     local bar = CreateFrame("StatusBar", nil, frame)
     bar:SetFrameLevel(level + 2)
-    bar:SetStatusBarTexture(Media.flat)
+    bar:SetStatusBarTexture(Media.bar)
     bar:SetMinMaxValues(0, 1)
     bar:SetValue(1)
     bar:Hide()
     self.bar = bar
     self.barBack = bar:CreateTexture(nil, "BACKGROUND")
     self.barBack:SetTexture(Media.flat)
-    self.barBack:SetAllPoints()
+    self.barBack:SetVertexColor(0, 0, 0, 0.72)
+    self.barBack:SetPoint("TOPLEFT", -1, 1)
+    self.barBack:SetPoint("BOTTOMRIGHT", 1, -1)
 
     -- Demon health
     local health = CreateFrame("StatusBar", nil, frame)
     health:SetFrameLevel(level + 5)
-    health:SetStatusBarTexture(Media.flat)
+    health:SetStatusBarTexture(Media.bar)
     health:Hide()
     self.health = health
     self.healthBack = health:CreateTexture(nil, "BACKGROUND")
@@ -168,15 +199,23 @@ function Widget:Layout(cfg)
     self.height = linear and size or (size + (cfg.labels and CAPTION_HEIGHT or 0))
     frame:SetSize(self.width, self.height)
 
+    -- The Text style can leave its icons out: words and nothing else.
+    local bare = style == "text" and cfg.textIcons == false
+    self.bare = bare
     body:ClearAllPoints()
     body:SetSize(size, size)
     body:SetPoint(linear and "LEFT" or "TOP", frame, linear and "LEFT" or "TOP", 0, 0)
+    body:SetShown(not bare)
 
-    local inset = style == "orbs" and max(2, floor(size * 0.06)) or (size >= 30 and 2 or 1)
+    -- A square icon leaves one pixel of its black plate showing; a round
+    -- one reaches in under its ring.
+    local round = style == "orbs"
+    local inset = round and max(2, floor(size * 0.07 + 0.5)) or 1
     icon:ClearAllPoints()
     icon:SetPoint("TOPLEFT", body, "TOPLEFT", inset, -inset)
     icon:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -inset, inset)
-    self:SetRound(style == "orbs")
+    self:SetRound(round)
+    self.ring:SetShown(round)
     FX.FitSparkle(self.sparkle, body, size, style == "orbs")
 
     halo:ClearAllPoints()
@@ -193,9 +232,9 @@ function Widget:Layout(cfg)
 
     local bar, label, value, caption, health = self.bar, self.label, self.value, self.caption, self.health
     local lineFont = max(9, min(14, floor(size * 0.52)))
-    ns.SetFont(self.center, max(9, floor(size * 0.38)))
-    ns.SetFont(label, lineFont)
-    ns.SetFont(value, lineFont)
+    Font(self.center, max(10, floor(size * 0.44)))
+    Font(label, lineFont)
+    Font(value, lineFont)
     label:ClearAllPoints()
     value:ClearAllPoints()
     caption:ClearAllPoints()
@@ -215,9 +254,14 @@ function Widget:Layout(cfg)
     else
         bar:Hide()
         if style == "text" then
-            label:SetPoint("LEFT", body, "RIGHT", 6, 0)
+            if bare then
+                label:SetPoint("LEFT", frame, "LEFT", 0, 0)
+                label:SetWidth(max(20, self.width - 50))
+            else
+                label:SetPoint("LEFT", body, "RIGHT", 6, 0)
+                label:SetWidth(max(20, self.width - size - 56))
+            end
             value:SetPoint("RIGHT", frame, "RIGHT", 0, 0)
-            label:SetWidth(max(20, self.width - size - 56))
         else
             caption:SetPoint("TOP", body, "BOTTOM", 0, -2)
             caption:SetWidth(size + (cfg.spacing or 0))
@@ -276,9 +320,20 @@ function Widget:Apply(state)
     -- Something missing keeps its full colour, to stand out; only idle
     -- trackers are greyed.
     icon:SetDesaturated(status == "idle")
-    local tint = status == "idle" and 0.5 or 1
-    icon:SetVertexColor(tint, tint, tint)
-    self.plate:SetVertexColor(r, g, b)
+    if status == "idle" then
+        icon:SetVertexColor(0.5, 0.5, 0.5)
+    elseif status == "missing" then
+        -- Washed in its status colour, as the game washes a button red
+        -- when it cannot be used.
+        icon:SetVertexColor(0.45 + 0.55 * r, 0.45 + 0.55 * g, 0.45 + 0.55 * b)
+    else
+        icon:SetVertexColor(1, 1, 1)
+    end
+    -- Only what wants attention gets a coloured edge; a round tracker has
+    -- its ring instead.
+    self.edge:SetShown(alert and not self.round)
+    self.edge:SetVertexColor(r, g, b)
+    self.ring:SetVertexColor(r, g, b)
     self.body:SetAlpha(status == "idle" and 0.55 or 1)
 
     -- Glow
@@ -293,12 +348,16 @@ function Widget:Apply(state)
     FX.Set(self.textPulse, attention and self.style == "text")
     -- Sparkle, in a lighter shade of the status colour so it reads on the
     -- coloured frame.
-    FX.SetSparkle(self.sparkle, status == "missing" and cfg.sparkle, (r + 1) / 2, (g + 1) / 2, (b + 1) / 2)
+    -- Words alone have no icon for the stars to run round.
+    FX.SetSparkle(self.sparkle, status == "missing" and cfg.sparkle and not self.bare,
+        (r + 1) / 2, (g + 1) / 2, (b + 1) / 2)
 
     -- Timing
     self.expires, self.duration, self.estimated = state.expires, state.duration, state.estimated
     self.fallback = state.count and tostring(state.count) or nil
-    self.actionText = state.text
+    -- The word that says what to do (Missing, Create, Apply) is a caption:
+    -- under an icon, or after the name on a line. Captions off leaves it out.
+    self.actionText = cfg.labels and state.text or nil
     self.healthUnit = state.healthUnit
 
     local timed = state.expires and state.expires > 0 and state.duration and state.duration > 0
@@ -319,8 +378,7 @@ function Widget:Apply(state)
     end
 
     if self.style == "bars" then
-        self.bar:SetStatusBarColor(r, g, b, 0.9)
-        self.barBack:SetVertexColor(theme.back[1], theme.back[2], theme.back[3], 0.85)
+        self.bar:SetStatusBarColor(r, g, b, 1)
         if not timed then
             self.bar:SetMinMaxValues(0, 1)
             self.bar:SetValue(status == "idle" and 0 or 1)
@@ -329,14 +387,21 @@ function Widget:Apply(state)
 
     -- Text
     local text = theme.text
-    self.center:SetTextColor(text[1], text[2], text[3])
+    -- The time is plain while all is well and takes the status colour as
+    -- it runs out.
+    if status == "expiring" then
+        self.center:SetTextColor(r, g, b)
+    else
+        self.center:SetTextColor(text[1], text[2], text[3])
+    end
     self.value:SetTextColor(text[1], text[2], text[3])
     if self.style == "text" then
         self.label:SetTextColor(r, g, b)
     else
         self.label:SetTextColor(text[1], text[2], text[3])
     end
-    self.label:SetText(state.label or "")
+    -- The user's own words for this tracker, if they gave it any.
+    self.label:SetText(ns.Phrase(state.def.id) or state.label or "")
     self.caption:SetTextColor(r, g, b)
     self.caption:SetText(attention and state.text or "")
     self.health:SetStatusBarColor(theme.accent[1], theme.accent[2], theme.accent[3])
