@@ -89,13 +89,17 @@ end
 
 -- Hands the widget's regions to the game. From here on the game owns
 -- their contents; the addon must not write to them again.
-local function Bind(button, widget, cfg)
+local function Bind(button, widget, cfg, def)
     button:SetIcon(widget.icon)
     if widget.linear then
         if widget.style == "bars" then
             button:SetDurationBar(widget.bar, {})
         end
-        button:SetSpellName(widget.label)
+        -- A tracker the user has reworded keeps their words: the name is
+        -- not handed over, so the game does not write the spell's over it.
+        if not ns.Phrase(def.id) then
+            button:SetSpellName(widget.label)
+        end
         if cfg.timers then
             button:SetDurationText(widget.value, nil)
         end
@@ -153,7 +157,7 @@ local function Build(view, anchor, slot, def, cfg, ids)
                     def = def, status = "active", icon = preferred.icon,
                     label = single and preferred.name or def.title,
                 })
-                Bind(button, widget, cfg)
+                Bind(button, widget, cfg, def)
             end,
         })
     end
@@ -183,7 +187,7 @@ end
 local function Signature(def, cfg, idKey)
     return table.concat({
         cfg.style, cfg.size, cfg.width, tostring(cfg.labels), tostring(cfg.timers), ns.cfg.theme,
-        FirstKnown(def.spells).key, idKey,
+        tostring(cfg.textIcons), ns.Phrase(def.id) or "", FirstKnown(def.spells).key, idKey,
     }, ";")
 end
 

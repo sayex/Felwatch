@@ -74,6 +74,10 @@ VALID.StatusBar = set("SetStatusBarTexture SetStatusBarColor SetMinMaxValues Set
 VALID.Slider = set([[
     SetOrientation SetMinMaxValues SetValueStep SetObeyStepOnDrag SetThumbTexture SetValue GetValue
 ]], VALID.Frame)
+VALID.EditBox = set([[
+    SetText GetText SetFont GetFont SetTextColor SetJustifyH SetAutoFocus SetMaxLetters SetTextInsets
+    SetFocus ClearFocus HasFocus SetCursorPosition HighlightText
+]], VALID.Frame)
 VALID.Cooldown = set([[
     SetCooldown Clear SetHideCountdownNumbers SetDrawEdge SetDrawBling SetReverse SetSwipeColor
     SetSwipeTexture SetUseCircularEdge
@@ -86,7 +90,7 @@ VALID.Texture = set([[
 VALID.MaskTexture = set("SetTexture", REGION)
 VALID.FontString = set([[
     SetFont GetFont SetText GetText SetTextColor SetJustifyH SetJustifyV SetWordWrap GetStringWidth
-    GetStringHeight
+    GetStringHeight SetShadowOffset SetShadowColor
 ]], REGION)
 VALID.AnimationGroup = set("SetLooping CreateAnimation Play Stop IsPlaying SetScript SetToFinalAlpha")
 VALID.Animation = set([[
@@ -185,7 +189,7 @@ function Methods:SetPoint(point, ...)
     self.points[#self.points + 1] = record
     self.dragged = nil
 end
-function Methods:SetAllPoints() self.points = { { point = "ALL" } } end
+function Methods:SetAllPoints(target) self.points = { { point = "ALL", relativeTo = target } } end
 -- Screen is 1366x768 at scale 1. Only what the addon needs: a frame
 -- anchored by its centre to the screen centre, or one that was dragged.
 function Methods:GetCenter()
@@ -223,9 +227,15 @@ function Methods:RegisterUnitEvent(event, unit1, unit2)
     Mock.registered[event] = Mock.registered[event] or {}
     Mock.registered[event][self] = { [unit1] = true, [unit2 or unit1] = true }
 end
-function Methods:CreateTexture() return NewObject("Texture", self) end
-function Methods:CreateFontString()
+function Methods:CreateTexture(_, layer, _, subLevel)
+    local texture = NewObject("Texture", self)
+    texture.drawLayer, texture.subLevel = layer or "ARTWORK", subLevel or 0
+    Mock.textures[#Mock.textures + 1] = texture
+    return texture
+end
+function Methods:CreateFontString(_, layer)
     local text = NewObject("FontString", self)
+    text.drawLayer = layer or "ARTWORK"
     Mock.fontStrings[#Mock.fontStrings + 1] = text
     return text
 end
@@ -256,6 +266,7 @@ end
 function Methods:SetGradient(orientation, minColor, maxColor)
     assert(orientation == "HORIZONTAL" or orientation == "VERTICAL", "bad gradient orientation")
     assert(type(minColor) == "table" and type(maxColor) == "table", "SetGradient needs two colours")
+    self.gradient = { orientation, minColor, maxColor }
 end
 function Methods:Play() self.playing = true end
 function Methods:Stop() self.playing = false end
@@ -277,16 +288,62 @@ function Methods:SetText(text)
     assert(self.font, "SetText before SetFont")
     assert(text == nil or type(text) == "string" or type(text) == "number", "SetText needs a string")
     self.text = text and tostring(text) or ""
+    if self.kind == "EditBox" then
+        if self.maxLetters and #self.text > self.maxLetters then
+            self.text = self.text:sub(1, self.maxLetters)
+        end
+        local handler = self.scripts.OnTextChanged
+        if handler then handler(self, false) end
+    end
 end
 function Methods:GetText() return self.text end
+-- An edit box: one of them at most has the keyboard.
+function Methods:SetMaxLetters(count)
+    assert(type(count) == "number", "SetMaxLetters needs a number")
+    self.maxLetters = count
+end
+function Methods:SetFocus()
+    if Mock.focus and Mock.focus ~= self then
+        Methods.ClearFocus(Mock.focus)
+    end
+    Mock.focus = self
+    local handler = self.scripts.OnEditFocusGained
+    if handler then handler(self) end
+end
+function Methods:ClearFocus()
+    if Mock.focus == self then
+        Mock.focus = nil
+        local handler = self.scripts.OnEditFocusLost
+        if handler then handler(self) end
+    end
+end
+function Methods:HasFocus() return Mock.focus == self end
 function Methods:SetTexture(texture) owned(self, "SetTexture"); self.texture = texture end
 function Methods:GetTexture() return self.texture end
 function Methods:SetDesaturated(on) self.desaturated = on and true or false end
 function Methods:IsDesaturated() return self.desaturated == true end
-function Methods:SetVertexColor(r, g, b)
+function Methods:SetVertexColor(r, g, b, a)
     assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "SetVertexColor needs numbers")
-    self.color = { r, g, b }
+    assert(a == nil or type(a) == "number", "SetVertexColor alpha must be a number")
+    self.color = { r, g, b, a }
+    self.gradient = nil
 end
+-- Recorded so a test can tell how something is drawn, not only where.
+function Methods:SetTextColor(r, g, b, a)
+    assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "SetTextColor needs numbers")
+    self.textColor = { r, g, b, a }
+end
+function Methods:SetTexCoord(...) self.texCoord = { ... } end
+function Methods:SetJustifyH(justify) self.justifyH = justify end
+function Methods:SetRotation(radians)
+    assert(type(radians) == "number", "SetRotation needs a number")
+    self.rotation = radians
+end
+function Methods:SetDrawLayer(layer, subLevel) self.drawLayer, self.subLevel = layer, subLevel or 0 end
+function Methods:AddMaskTexture(mask) self.maskTexture = mask end
+function Methods:RemoveMaskTexture() self.maskTexture = nil end
+function Methods:SetThumbTexture(texture) self.thumbTexture = texture end
+function Methods:SetFrameStrata(strata) self.strata = strata end
 function Methods:SetColorTexture(r, g, b)
     assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "SetColorTexture needs numbers")
     self.color = { r, g, b }
@@ -669,6 +726,8 @@ function Mock.Reset()
     Mock.time = 1000
     Mock.frames = {}
     Mock.fontStrings = {}
+    Mock.textures = {}
+    Mock.focus = nil
     Mock.animationKinds = {}
     Mock.registered = {}
     Mock.knownEvents = EVENTS

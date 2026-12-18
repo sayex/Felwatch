@@ -1,9 +1,11 @@
 -- Felwatch: colour themes, shared textures and sounds.
 local _, ns = ...
 
--- Textures from the game client, plus Felwatch's own: white shapes drawn
--- by tools/make_media.py and tinted here, and the Barlow fonts (SIL Open
--- Font License, Media/Fonts/OFL.txt).
+-- Textures from the game client, plus Felwatch's own, all drawn by
+-- tools/make_media.py: white shapes that are tinted here, and painted
+-- pieces (the page, the gilded frame, the ring round an icon) whose
+-- colours are part of the drawing. The Barlow fonts are under the SIL Open
+-- Font License (Media/Fonts/OFL.txt).
 local MEDIA = "Interface\\AddOns\\" .. ns.name .. "\\Media\\"
 
 ns.Media = {
@@ -12,30 +14,45 @@ ns.Media = {
     circle = "Interface\\CharacterFrame\\TempPortraitAlphaMask",
     bar = "Interface\\TargetingFrame\\UI-StatusBar",
     question = "Interface\\Icons\\INV_Misc_QuestionMark",
+    -- White shapes, tinted.
     round2 = MEDIA .. "Round2.tga",
     round4 = MEDIA .. "Round4.tga",
-    round8 = MEDIA .. "Round8.tga",
-    line4 = MEDIA .. "Line4.tga",
-    line8 = MEDIA .. "Line8.tga",
-    roundLeft8 = MEDIA .. "RoundLeft8.tga",
     disc = MEDIA .. "Circle.tga",
-    pill = MEDIA .. "Pill.tga",
     shadow = MEDIA .. "Shadow.tga",
+    check = MEDIA .. "Check.tga",
+    gem = MEDIA .. "Gem.tga",
+    bevel = MEDIA .. "Bevel.tga",
+    edgeFine = MEDIA .. "EdgeFine.tga",
+    grain = MEDIA .. "Grain.tga",
+    iconEdge = MEDIA .. "IconEdge.tga",
+    ringThin = MEDIA .. "RingThin.tga",
+    -- Painted pieces.
+    parchment = MEDIA .. "Parchment.tga",
+    edgeGold = MEDIA .. "EdgeGold.tga",
+    ring = MEDIA .. "Ring.tga",
+    socket = MEDIA .. "Socket.tga",
+    corner = MEDIA .. "Corner.tga",
     fonts = {
         regular = MEDIA .. "Fonts\\Barlow-Medium.ttf",
         bold = MEDIA .. "Fonts\\Barlow-SemiBold.ttf",
         heading = MEDIA .. "Fonts\\BarlowCondensed-ExtraBold.ttf",
     },
-    -- The game's own font, for when one of ours cannot be loaded.
+    -- The game's own font: the titles in Felwatch's windows, and all of
+    -- its text when one of ours cannot be loaded.
     font = STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF",
 }
 
--- Corner radius of each shape, used as its nine-slice margin: the corners
--- keep their size however large the shape is drawn.
+-- Nine-slice margins: the corners and edges of these keep their size
+-- however large the shape is drawn.
 local SLICES = {
-    [ns.Media.round2] = 2, [ns.Media.round4] = 4, [ns.Media.round8] = 8,
-    [ns.Media.line4] = 4, [ns.Media.line8] = 8, [ns.Media.roundLeft8] = 8,
-    [ns.Media.shadow] = 30,
+    [ns.Media.round2] = 2, [ns.Media.round4] = 4, [ns.Media.shadow] = 30,
+    [ns.Media.bevel] = 6, [ns.Media.edgeFine] = 6, [ns.Media.socket] = 6,
+    [ns.Media.edgeGold] = 12, [ns.Media.iconEdge] = 4,
+}
+-- Outlines and shadows: hollow, so a client that cannot nine-slice gets
+-- nothing in their place rather than a filled rectangle.
+local HOLLOW = {
+    [ns.Media.shadow] = true, [ns.Media.edgeFine] = true, [ns.Media.edgeGold] = true, [ns.Media.iconEdge] = true,
 }
 
 -- A texture showing one of the shapes above, tinted. A client that cannot
@@ -44,7 +61,7 @@ function ns.Shape(parent, file, layer, subLevel, r, g, b, a)
     local texture = parent:CreateTexture(nil, layer or "BACKGROUND", nil, subLevel or 0)
     local margin = SLICES[file]
     if margin and not texture.SetTextureSliceMargins then
-        file = file == ns.Media.shadow and nil or ns.Media.flat
+        file = not HOLLOW[file] and ns.Media.flat or nil
     end
     texture:SetTexture(file)
     if margin and texture.SetTextureSliceMargins then
@@ -114,12 +131,16 @@ end
 local OTHER_SCRIPTS = { ruRU = true, koKR = true, zhCN = true, zhTW = true }
 local useOwnFonts = not OTHER_SCRIPTS[type(GetLocale) == "function" and GetLocale() or "enUS"]
 
--- role: "regular", "bold" (the default) or "heading". On-screen text is
--- outlined; text in Felwatch's windows passes outline = false. Falls back
--- to the game's font if ours cannot be loaded.
+-- role: "regular", "bold" (the default), "heading" (condensed, for large
+-- figures) or "title" (the game's own font, as in its own windows).
+-- On-screen text is outlined; text in Felwatch's windows passes
+-- outline = false. Falls back to the game's font if ours cannot be loaded.
 function ns.SetFont(fontString, size, outline, role)
     local flags = outline == false and "" or "OUTLINE"
-    local path = useOwnFonts and (ns.Media.fonts[role or "bold"] or ns.Media.fonts.bold) or ns.Media.font
+    local path = ns.Media.font
+    if role ~= "title" and useOwnFonts then
+        path = ns.Media.fonts[role or "bold"] or ns.Media.fonts.bold
+    end
     if fontString:SetFont(path, size, flags) == false or not fontString:GetFont() then
         fontString:SetFont(ns.Media.font, size, flags)
     end
