@@ -6,7 +6,7 @@ Felwatch keeps the things a Warlock has to maintain in view: armor, demon, stone
 
 It was built for the combat addon restrictions of the modern client, so it keeps working in combat, in battlegrounds and in the open world. See [How it works in combat](#how-it-works-in-combat).
 
-> **Status: 0.4.0, an early release.** Felwatch runs in WoW: Forever, and its logic is covered by automated tests against a simulated client. It has seen little real play so far, especially in combat. Expect rough edges, and please report them with the output of `/fw debug`.
+> **Status: 0.5.0, an early release.** Felwatch runs in WoW: Forever, and its logic is covered by automated tests against a simulated client. It has seen little real play so far, especially in combat. Expect rough edges, and please report them with the output of `/fw debug`.
 
 ## What it tracks
 
@@ -67,11 +67,21 @@ Titles use the game's own font; the rest of the text in Felwatch uses the Barlow
 
 Anything missing also sparkles: small stars run round its icon until it is dealt with. Sparkles are on for Reminders and Status. They are off for Target, where effects are missing on every new enemy. Each frame's page has a tick box for it.
 
+## Sound
+
+A proc alert plays a sound as it appears. Choose which one under **General → Sound** in the options. Picking a sound plays it, and the speaker button beside the list plays it again.
+
+- **Felwatch's own:** Fel chime, Soul spark, Crystal ping, Shadow gong and Heartbeat, made for Felwatch.
+- **The game's:** Map ping (the default), Raid warning, Ready check, Alarm clock, Whisper, Auction bell, Quest complete and Level up.
+- **Your other addons':** any sound another addon shares through LibSharedMedia is listed at the end, while that addon is loaded. If that addon is switched off later, the map ping plays until it is back, and your choice is kept.
+
+Sounds play through the master channel, so you hear them even with the game's sound effects turned down. **Sound on proc alerts** turns them off.
+
 ## Moving the frames
 
 Open the options window with `/fw`. While it is open, every group is outlined and labelled and carries sample content for all of its trackers, so you see each one at its full size. Drag each one where you want it, and close the window when you are done.
 
-Samples of trackers that are switched off are drawn faded, and a group that is switched off is labelled "(off)". They show how it would look with them on, and disappear when the window closes. The window opens at the left edge and remembers where you drag it.
+Trackers and groups that are switched off stay out of sight, here too. The samples disappear when the window closes. The window opens at the left edge and remembers where you drag it.
 
 You can also move the frames without the window:
 
@@ -157,7 +167,7 @@ Other limits in this version:
 
 ## Development
 
-The addon is plain Lua with no libraries. Layout:
+The addon is plain Lua with no libraries of its own. It reads LibSharedMedia only when another addon has loaded it, to offer that addon's sounds. Layout:
 
 ```
 Felwatch/
@@ -169,6 +179,7 @@ Felwatch/
   Core/Trackers.lua   turns that into one display state per tracker
   Core/Commands.lua   slash commands
   UI/Theme.lua        themes, fonts and shared media
+  UI/Sounds.lua       the sounds a proc alert can make
   UI/Kit.lua          the parts the windows are built from: cover, page, controls
   UI/Effects.lua      animations
   UI/Widget.lua       one tracker on screen, in any style
@@ -178,11 +189,14 @@ Felwatch/
   UI/Setup.lua        the quick setup shown on a first install
   UI/Minimap.lua      the minimap button
   Media/              interface artwork (TGA) and the Barlow fonts
+  Media/Sounds/       Felwatch's own alert sounds (Ogg Vorbis)
 tests/
-tools/
-  make_media.py       draws the interface artwork in Media/
   wowmock.lua         a stand-in for the game client
   run.lua             the test scenarios
+tools/
+  make_media.py       draws the interface artwork in Media/
+  make_sounds.py      makes the alert sounds in Media/Sounds/
+  font_metrics.py     measures the fonts for the text-fit test
 ```
 
 The artwork in `Felwatch/Media` is original to Felwatch and is drawn by a script rather than by hand, with no image library, so the files come out the same on every machine. Some pieces are white shapes that the addon tints (the cut stone, the tick, the plate of a button, a fine metal outline); the rest are painted (the parchment, the gilded window frame, the ring round an icon, the well a control sits in, the corner ornament). After changing one, run the script again from the repository root:
@@ -190,6 +204,14 @@ The artwork in `Felwatch/Media` is original to Felwatch and is drawn by a script
 ```bash
 python3 tools/make_media.py
 ```
+
+The sounds in `Felwatch/Media/Sounds` are original too. A script builds each one from plain tones (bells, plucks, a heartbeat) and needs ffmpeg with libvorbis to write them:
+
+```bash
+python3 tools/make_sounds.py
+```
+
+To add a sound of your own, put an `.ogg` file in `Felwatch/Media/Sounds` and give it a line in the `OWN` list at the top of `UI/Sounds.lua`. The game has to be restarted, not just reloaded, before it finds a new file.
 
 The windows use two palettes: gold and cream on the cover, ink on the page. A test fails if pale text ends up on the parchment or dark text on the cover, in any theme; another checks that every texture and font the addon draws with is in the addon folder.
 
@@ -228,10 +250,10 @@ They load the addon into a mock client and walk it through real situations, incl
 Pushing a version tag publishes the addon to CurseForge and as a GitHub release:
 
 ```bash
-# after the commit that sets ## Version: 0.4.0 in Felwatch/Felwatch.toc has reached main
+# after the commit that sets ## Version: 0.5.0 in Felwatch/Felwatch.toc has reached main
 git switch main && git pull
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.5.0
+git push origin v0.5.0
 ```
 
 The Release workflow (`.github/workflows/release.yml`) does the rest, in this order:

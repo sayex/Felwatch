@@ -10,6 +10,7 @@ ns.defaults = {
     theme = "fel",
     scale = 1,
     sound = true,
+    procSound = "mapPing",     -- see UI/Sounds.lua
     hideResting = false,       -- hide reminders in cities and inns
     targetCombatOnly = false,  -- target trackers only while in combat
     expiringBuff = 120,        -- seconds left at which a buff counts as running out

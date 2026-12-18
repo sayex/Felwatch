@@ -9,8 +9,8 @@ random numbers, so the output is the same on every machine.
 
 Two kinds of texture come out of it:
 
-  White shapes (Round2, Round4, Circle, Check, Gem, Bevel, EdgeFine, Grain,
-  and the trackers' IconEdge and RingThin) that the addon tints with
+  White shapes (Round2, Round4, Circle, Check, Gem, Speaker, Bevel, EdgeFine,
+  Grain, and the trackers' IconEdge and RingThin) that the addon tints with
   SetVertexColor, so one file serves every theme and every status.
 
   Painted pieces (Parchment, EdgeGold, Ring, Socket, Corner) whose colours
@@ -217,6 +217,25 @@ def check(size):
     def inside(x, y):
         return min(segment_distance(x, y, *points[0], *points[1]),
                    segment_distance(x, y, *points[1], *points[2])) <= 1.9 * unit
+    return coverage(size, size, inside)
+
+
+def speaker(size):
+    """A loudspeaker with two sound waves, for the button that plays a
+    sound: a small box, the cone opening out of it, two arcs beyond."""
+    unit = size / 32
+
+    def inside(x, y):
+        x, y = x / unit, y / unit
+        dy = abs(y - 16)
+        if 4 <= x <= 9 and dy <= 3.6:
+            return True
+        if 9 <= x <= 15 and dy <= 3.6 + (x - 9) * 1.05:
+            return True
+        across = math.hypot(x - 15.5, y - 16)
+        if x > 15.5 and math.degrees(math.atan2(dy, x - 15.5)) <= 48:
+            return abs(across - 5.6) <= 1.25 or abs(across - 10.4) <= 1.25
+        return False
     return coverage(size, size, inside)
 
 
@@ -461,6 +480,7 @@ def main():
     write_tga("Shadow.tga", shadow(64, 24, 6, 24))  # window shadow, slice margins 30
     write_tga("Check.tga", check(32))            # the tick in a tick box
     write_tga("Gem.tga", gem(32))                # slider thumbs, markers, theme stones
+    write_tga("Speaker.tga", speaker(32))        # the button that plays a sound
     write_tga("Bevel.tga", bevel(32, 3))         # buttons, the chosen segment; margins 8
     write_tga("EdgeFine.tga", edge_fine(32, 3))  # outline of panels and buttons; margins 8
     write_tga("Grain.tga", grain(256))           # the dark body of a window
