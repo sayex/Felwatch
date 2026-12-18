@@ -324,10 +324,17 @@ local function BuildGeneral()
         ns.cfg.theme = value
     end))
 
-    local behaviour = page:Card("Behaviour", 2)
-    behaviour:Add(Kit.Toggle(behaviour, "Sound on proc alerts", function() return cfg().sound end, function(value)
+    local sound = page:Card("Sound", 1)
+    sound:Add(Kit.Toggle(sound, "Sound on proc alerts", function() return cfg().sound end, function(value)
         ns.cfg.sound = value
     end))
+    sound:Add(Kit.Dropdown(sound, "Proc sound", ns.Sounds.Choices, ns.Sounds.Current, function(value)
+        ns.cfg.procSound = value
+    end, { preview = ns.Sounds.Play }), 8)
+    sound:Add(Kit.Note(sound, "Picking a sound plays it. Sounds that your other addons share are at the end "
+        .. "of the list."))
+
+    local behaviour = page:Card("Behaviour", 2)
     behaviour:Add(Kit.Toggle(behaviour, "Hide reminders while resting", function() return cfg().hideResting end,
         function(value) ns.cfg.hideResting = value end, { hint = "In cities and inns, out of combat." }))
     behaviour:Add(Kit.Toggle(behaviour, "Target trackers only in combat", function() return cfg().targetCombatOnly end,
