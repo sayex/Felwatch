@@ -194,6 +194,16 @@ Animations change only position and transparency. A Scale animation on a frame h
 
 Adding a tracker for an existing kind of thing is usually a matter of adding the spell to `Core/Data.lua` and a line to `ns.TrackerDefs`.
 
+### Branches
+
+```
+main  <-  development  <-  feature branches
+```
+
+- `development` is the default branch. Work is done on a feature branch and reaches `development` through a pull request.
+- `main` holds what has been released. It is only updated by a pull request from `development`; a required check fails any pull request into `main` that comes from another branch.
+- Both branches are protected: nobody pushes to them directly, the repository owner included, and the tests have to pass before a pull request can be merged.
+
 ### Running the tests
 
 The tests need only Lua 5.1, the version the game uses:
@@ -209,7 +219,8 @@ They load the addon into a mock client and walk it through real situations, incl
 Pushing a version tag publishes the addon to CurseForge and as a GitHub release:
 
 ```bash
-# after setting ## Version: 0.4.0 in Felwatch/Felwatch.toc and committing it
+# after the commit that sets ## Version: 0.4.0 in Felwatch/Felwatch.toc has reached main
+git switch main && git pull
 git tag v0.4.0
 git push origin v0.4.0
 ```
