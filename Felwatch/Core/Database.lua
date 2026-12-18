@@ -20,20 +20,24 @@ ns.defaults = {
         reminders = {
             enabled = true, style = "icons", size = 46, width = 190, spacing = 8, grow = "CENTER",
             alpha = 1, labels = true, timers = true, show = "always", x = 0, y = -150, sparkle = true,
+            textIcons = true,
         },
         target = {
             enabled = true, style = "bars", size = 22, width = 190, spacing = 4, grow = "DOWN",
             -- Effects on the target are missing on every new enemy; a
             -- sparkle there would never stop.
             alpha = 1, labels = true, timers = true, show = "always", x = 250, y = -20, sparkle = false,
+            textIcons = true,
         },
         procs = {
             enabled = true, style = "orbs", size = 64, width = 190, spacing = 16, grow = "CENTER",
             alpha = 1, labels = true, timers = true, show = "always", x = 0, y = 170, sparkle = false,
+            textIcons = true,
         },
         status = {
             enabled = true, style = "icons", size = 36, width = 170, spacing = 6, grow = "RIGHT",
             alpha = 1, labels = false, timers = true, show = "always", x = -250, y = -20, sparkle = true,
+            textIcons = true,
         },
     },
     trackers = {
@@ -42,7 +46,26 @@ ns.defaults = {
         corruption = true, immolate = true, bane = true, curse = true, siphonLife = true,
         shadowTrance = true, decimation = true, amplifyCurse = true, felDomination = true,
     },
+    -- The user's own wording for a tracker, by tracker id, in place of its
+    -- name. Only the ones that were reworded are in here.
+    phrases = {},
 }
+
+-- A tracker's own wording, or nil while it goes by its usual name.
+function ns.Phrase(id)
+    local phrases = ns.cfg and ns.cfg.phrases
+    local phrase = phrases and phrases[id]
+    if type(phrase) == "string" and phrase ~= "" then
+        return phrase
+    end
+    return nil
+end
+
+-- Rewords a tracker. Empty or blank text gives it its usual name back.
+function ns.SetPhrase(id, text)
+    text = tostring(text or ""):match("^%s*(.-)%s*$")
+    ns.cfg.phrases[id] = text ~= "" and text or nil
+end
 
 local function FillDefaults(target, source)
     for key, value in pairs(source) do
