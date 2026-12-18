@@ -1,0 +1,32 @@
+name: Branch flow
+
+# Changes travel one way:
+#
+#   main  <-  development  <-  feature branches
+#
+# main is only ever updated by a pull request from development. Branch
+# protection makes the check below required on main, so a pull request into
+# main from any other branch cannot be merged.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  source:
+    name: Only development merges into main
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check where the pull request comes from
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REPO" != "$BASE_REPO" ] || [ "$HEAD_REF" != "development" ]; then
+            echo "::error::main only takes pull requests from the development branch of $BASE_REPO. This one comes from $HEAD_REPO:$HEAD_REF. Open it against development instead."
+            exit 1
+          fi
+          echo "This pull request comes from development."
