@@ -153,7 +153,7 @@ local function GroupIcon(id)
     return id == "status" and ns.Sense.ShardIcon() or SpellIcon(GROUP_ICONS[id])
 end
 
-local DIRECTION_CHOICES = { { "fill", "Fill" }, { "drain", "Drain" } }
+local DIRECTION_CHOICES = { { "drain", "Drain" }, { "fill", "Fill" } }
 
 -- How many of the channel bar's channels are switched on, and how many.
 local function CountChannels()
@@ -502,24 +502,21 @@ local function BuildChannel()
     end))
     display:Add(Kit.Toggle(display, "Tick marks", function() return cfg().ticks end, function(value)
         cfg().ticks = value
-    end))
+    end, { hint = "On Wrack with your DoTs under it: their bonus ticks, in violet." }))
 
     local globals = page:Card("Globals", 1)
     globals:Add(Kit.Toggle(globals, "Blue where a global fits", function() return cfg().windows end,
         function(value) cfg().windows = value end,
-        { hint = "Spend a global there and you lose nothing. The start is shaded while your own global runs." }))
-    globals:Add(Kit.Toggle(globals, "Wrack: your DoTs' bonus ticks", function() return cfg().bonus end,
-        function(value) cfg().bonus = value end,
-        { hint = "Violet notches, and a red line where one of your DoTs runs out." }))
+        { hint = "A lane along the bottom. Spend a global there and you lose nothing. A blue frame lights up while you can." }))
     globals:Add(Kit.Toggle(globals, "Wrack: what to cast", function() return cfg().advice end,
         function(value) cfg().advice = value end,
         { hint = "An icon over each window: a DoT that is missing or running out, or Shadow Bolt while Nightfall is up." }))
-    globals:Add(Kit.Note(globals, "Drain Life and the other channels: blue starts at each tick once your global "
-        .. "is over, and fades towards the next tick. Stop right on a tick and nothing is wasted."), 6)
+    globals:Add(Kit.Note(globals, "Drain Life and the other channels: the lane starts at each tick once your "
+        .. "global is over, and fades towards the next tick. Stop right on a tick and nothing is wasted."), 6)
     globals:Add(Kit.Note(globals, "Wrack: your Corruption, Bane of Agony and Siphon Life tick again halfway "
-        .. "between their usual ticks while it runs. Blue marks the gaps between those bonus ticks that a global "
-        .. "fits in, up to the last moment you can start one and have Wrack going again for the next bonus tick. "
-        .. "In blue, Wrack is only dealing its own damage."))
+        .. "between their usual ticks while it runs, marked in violet. The lane marks the gaps between those bonus "
+        .. "ticks that a global fits in, up to the last moment you can start one and have Wrack going again for the "
+        .. "next bonus tick. There, Wrack is only dealing its own damage."))
     globals:Add(Kit.Note(globals, "What to cast: first a DoT of yours missing from the target, then one running out "
         .. "(in the last window before it does), then Shadow Bolt while Nightfall is up, edged in gold. A window "
         .. "with no icon is for staying in Wrack. Wrack's own icon at the end: cast it again a moment early, to "

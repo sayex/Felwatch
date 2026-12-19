@@ -73,22 +73,22 @@ Anything missing also sparkles: small stars run round its icon until it is dealt
 
 ## Channel bar
 
-While you channel, a bar shows the channel's ticks and marks in blue where a global cooldown fits: where you can cast something else and come back without losing anything. It follows Drain Life, Drain Soul, Wrack, Health Funnel, Rain of Fire and Hellfire; each can be left out on its page of the options.
+While you channel, a bar drains like the game's own and marks, in a thin blue lane along its bottom, the windows where a global cooldown fits: where you can cast something else and come back without losing anything. While you are in one, a blue frame lights up round the bar. It follows Drain Life, Drain Soul, Wrack, Health Funnel, Rain of Fire and Hellfire; each can be left out on its page of the options.
 
-- **A plain channel** (Drain Life and the rest): each tick lands on its own beat, so the time to stop is just after a tick. Once your global from starting the channel is over, a blue band opens after each tick and fades toward the next one: the later in it you stop, the more channelling goes for nothing.
-- **Wrack:** while you channel it, your Corruption, Siphon Life and Bane of Agony on its target tick an extra time, halfway between their usual ticks. These bonus ticks only land while you channel, so the blue bands are the gaps between them that are at least a global long: stop anywhere in a band for a Shadow Bolt from Nightfall or a DoT recast, recast Wrack, and you are back before the next bonus tick. A band closes at its point of no return, a global before that tick. The bonus ticks are marked in violet at the top of the bar, and a red line shows where one of your DoTs runs out under it.
+- **A plain channel** (Drain Life and the rest): each tick lands on its own beat, so the time to stop is just after a tick. Once your global from starting the channel is over, a window opens after each tick and fades toward the next one: the later in it you stop, the more channelling goes for nothing.
+- **Wrack:** while you channel it, your Corruption, Siphon Life and Bane of Agony on its target tick an extra time, halfway between their usual ticks. These bonus ticks only land while you channel, so the windows are the gaps between them that are at least a global long: stop anywhere in one for a Shadow Bolt from Nightfall or a DoT recast, recast Wrack, and you are back before the next bonus tick. A window closes at its point of no return, a global before that tick. On Wrack the tick marks are these bonus ticks, in violet, in place of Wrack's own.
 
-**What to cast during Wrack.** An icon over each blue band says what to spend it on, in this order:
+**What to cast during Wrack.** An icon over each window says what to spend it on, in this order:
 
-1. A DoT of yours that is missing from the target, in the first band left. Bane of Agony is left out while another Bane of yours is on it.
-2. A DoT that runs out before your next Wrack's global is over, in the last band that opens before it does.
-3. Shadow Bolt while Nightfall is up, in a gold edge, in the first band left.
+1. A DoT of yours that is missing from the target, in the first window left. Bane of Agony is left out while another Bane of yours is on it.
+2. A DoT that runs out before your next Wrack's global is over, in the last window that opens before it does.
+3. Shadow Bolt while Nightfall is up, in a gold edge, in the first window left.
 
-A band with no icon is for staying in Wrack. When a bonus tick is due less than half a second after Wrack ends, Wrack's own icon in a blue edge sits over the end: cast it again a moment early, giving up its own last tick, or you will miss that bonus tick. The next icon is bright and later ones dimmer, and each goes once its band has passed. If Nightfall comes up part of the way through a Wrack, the icons are worked out again.
+A window with no icon is for staying in Wrack. When a bonus tick is due less than half a second after Wrack ends, Wrack's own icon in a blue edge sits over the end: cast it again a moment early, giving up its own last tick, or you will miss that bonus tick. The next icon is bright and later ones dimmer, and each goes once its window has passed. If Nightfall comes up part of the way through a Wrack, the icons are worked out again.
 
 Felwatch knows Nightfall is up from the Shadow Trance buff whenever the game shows your buffs. In a fight, when it can hide them, any one of four other signs will do: Shadow Bolt's cast time reading 0 (trusted only once it has been seen above 0), the game showing Felwatch's own Shadow Trance timer (only while the Shadow Trance tracker is on), the game's proc art for Shadow Trance, or the glow on Shadow Bolt's button. Which of these Forever gives in a fight is not yet known, so `/fw debug` lists the ones it has seen since you logged in.
 
-The bar fills from the left as time runs, so what is still to come is on the dark of the bar, where the blue reads best. It can drain like the game's own channel bar instead. A white line shows where the global from starting the channel ends, and the spark along the bar turns blue while you are inside a band. The spell icon, its name, the time left and the tick marks can each be switched off, as can the bands, Wrack's marks and the icons for what to cast, and the bar has its own width, height and opacity. It is on to begin with and moves like the other frames.
+The bar can fill from the left instead of draining. Each thing is drawn once: the first window opens as the global from starting the channel ends, so that global has no mark of its own, and a DoT running out under Wrack has its icon of what to cast. The spell icon, its name, the time left and the tick marks can each be switched off, as can the lane and the icons for what to cast, and the bar has its own width, height and opacity. While you arrange the frames, its label sits under it, clear of the icons. It is on to begin with and moves like the other frames.
 
 The Wrack timings (the bonus tick halfway between a DoT's usual ticks, its beat not moving, a recast starting it over) were measured in game by the author of Warlock Kit; see [Sources and credits](#sources-and-credits).
 

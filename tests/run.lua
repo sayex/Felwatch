@@ -2100,7 +2100,7 @@ local function drawnOnBar(ns, kind)
     return list
 end
 
-test("channel bar: Drain Life shows its ticks, the global, and blue right after each tick", function()
+test("channel bar: Drain Life drains, with its ticks and a blue lane right after each tick", function()
     local ns = boot()
     local bar, parts = ns.ChannelBar, ns.ChannelBar.parts
     check(not bar.anchor:IsVisible(), "nothing while you are not channelling")
@@ -2120,7 +2120,6 @@ test("channel bar: Drain Life shows its ticks, the global, and blue right after 
     end
     equal(#drawnOnBar(ns, "tick"), 4, "each drawn")
     near(c.gcdEnd, start + 1.5, "the global from starting it, read from the game")
-    check(parts.lock:IsShown() and parts.gcdLine:IsShown(), "shaded until the global is over")
 
     -- Blue opens at each tick once the global is over, and fades out
     -- towards the next. The one already under way when the global ends
@@ -2134,25 +2133,39 @@ test("channel bar: Drain Life shows its ticks, the global, and blue right after 
         near(c.windows[k].to, start + k + 1, "and runs to the next")
         equal(c.windows[k].strength, 1, "at full strength")
     end
-    local bands = drawnOnBar(ns, "band")
-    equal(#bands, 4, "each drawn in blue")
-    check(bands[2].gradient ~= nil, "fading")
+    local lanes = drawnOnBar(ns, "lane")
+    equal(#lanes, 4, "each drawn in blue")
+    check(lanes[2].gradient ~= nil, "fading")
+    local barHeight = ns.cfg.channel.height
+    check(lanes[2].points[1].point == "BOTTOMLEFT" and lanes[2].points[1].y == 0, "along the bottom of the bar")
+    check(lanes[2].height < barHeight / 2, "as a thin lane, not over the whole bar")
 
-    -- Filling, time runs from the left.
+    -- Draining like the game's own bar: the end is at the left, so the
+    -- first tick is four fifths along.
+    equal(ns.cfg.channel.direction, "drain", "drains to begin with")
     local trackWidth = ns.cfg.channel.width - ns.cfg.channel.height - 3
     local tick1 = drawnOnBar(ns, "tick")[1]
-    near(tick1.points[1].x + 1, trackWidth / 5, "the first tick a fifth along")
+    near(tick1.points[1].x + 0.5, trackWidth * 4 / 5, "the first tick four fifths along")
+    equal(parts.fill.value, 5, "full as it starts")
 
-    -- While the global runs nothing is blue; after a tick it is, and the
-    -- spark that marks now turns blue.
+    -- While the global runs nothing is open; after a tick a window is, and
+    -- a blue frame lights up round the bar. The fill keeps the theme's
+    -- colour, so the lane still shows on it.
+    local fillColor = parts.fill.color
     Mock.Advance(1.2)
     check(ns.Channel.WindowAt(c, Mock.time) == nil, "nothing open during the global")
-    equal(parts.spark.color[3], 1, "the spark is white")
-    check(parts.spark.color[1] == 1, "white, not blue")
+    equal(#parts.frame, 4, "a frame of four sides")
+    check(not parts.frame[1]:IsShown(), "no frame yet")
     Mock.Advance(0.9)
     check(ns.Channel.WindowAt(c, Mock.time) == c.windows[2], "open just after the second tick")
-    check(parts.spark.color[1] < 0.5 and parts.spark.color[3] == 1, "the spark is blue")
+    for _, side in ipairs(parts.frame) do
+        check(side:IsShown() and side.color[3] == 1 and side.color[1] < 0.5, "the frame lights up in blue")
+    end
+    check(parts.fill.color == fillColor, "the fill keeps its colour")
+    check(not lanes[1]:IsShown(), "a window that has passed is gone")
+    equal(lanes[2].alpha, 1, "the one you are in is bright")
     equal(parts.timeText.text, "2.9", "time left")
+    near(parts.fill.value, 2.9, "drained as far")
 
     Mock.StopChannel()
     settle()
@@ -2184,7 +2197,9 @@ test("channel bar: Wrack marks the gaps between your DoTs' bonus ticks", functio
     near(bonus[1], 1.5 - offset, "the first")
     near(bonus[2], 4.5 - offset, "the second")
     near(bonus[3], 7.5 - offset, "the one after the end")
-    equal(#drawnOnBar(ns, "bonus"), 2, "the two inside are marked")
+    local ticks = drawnOnBar(ns, "tick")
+    equal(#ticks, 2, "the two inside are the ticks drawn, in place of Wrack's own five")
+    check(ticks[1].color[1] > 0.8 and ticks[1].color[3] == 1, "in violet")
 
     -- Blue: from the end of the global to a global before the next bonus
     -- tick, then from the second bonus tick to a global before the one
@@ -2195,7 +2210,7 @@ test("channel bar: Wrack marks the gaps between your DoTs' bonus ticks", functio
     near(c.windows[2].from, start + 4.5 - offset, "the second opens on the second bonus tick")
     near(c.windows[2].to, start + 7.5 - offset - 1.5, "and closes a global before the one after the end")
     check(not c.windows[2].last, "it is not the open end of the channel")
-    equal(#drawnOnBar(ns, "band"), 2, "both in blue")
+    equal(#drawnOnBar(ns, "lane"), 2, "both in blue")
     Mock.StopChannel()
 
     -- With none of those DoTs up, Wrack is a plain channel.
@@ -2205,6 +2220,7 @@ test("channel bar: Wrack marks the gaps between your DoTs' bonus ticks", functio
     c = ns.Channel.current
     check(not c.wrack and #c.bonus == 0, "no bonus ticks")
     equal(#c.windows, 5, "blue after each of Wrack's own ticks")
+    equal(#drawnOnBar(ns, "tick"), 5, "which are the ticks drawn")
     Mock.StopChannel()
 end)
 
@@ -2248,9 +2264,11 @@ test("channel bar: Wrack's gaps with your DoTs close together, running out, and 
     equal(#c.windows, 3, "three gaps with a one-second global")
 end)
 
-test("channel bar: pushback moves the end, and it drains if you prefer", function()
+test("channel bar: pushback moves the end, filling or draining", function()
     local ns = boot()
     local parts = ns.ChannelBar.parts
+    ns.cfg.channel.direction = "fill"
+    ns:Fire("SETTINGS_CHANGED")
     local start = Mock.time
     Mock.Channel(IDS.drainSoul, 15)
     local c = ns.Channel.current
@@ -2268,12 +2286,12 @@ test("channel bar: pushback moves the end, and it drains if you prefer", functio
     check(parts.tail:IsShown(), "filling, the lost end is shaded")
     near(parts.tail.points[1].x, trackWidth * 11 / 15, "from where it ends now")
 
-    -- Draining like the game's bar: the end is at the left, and pushback
-    -- just makes it end sooner.
+    -- Draining, as it does to begin with: the end is at the left, and
+    -- pushback just makes it end sooner.
     ns.cfg.channel.direction = "drain"
     ns:Fire("SETTINGS_CHANGED")
     check(not parts.tail:IsShown(), "draining, nothing is shaded")
-    near(drawnOnBar(ns, "tick")[1].points[1].x + 1, trackWidth * 8 / 15, "the first tick 8 s from the new end")
+    near(drawnOnBar(ns, "tick")[1].points[1].x + 0.5, trackWidth * 8 / 15, "the first tick 8 s from the new end")
     Mock.StopChannel()
 end)
 
@@ -2314,7 +2332,14 @@ test("channel bar: settings, samples while arranging, and spells left out", func
     check(bar.anchor:IsVisible() and bar.parts.handle:IsShown(), "outlined, to be dragged")
     check(#sample.windows > 0 and #sample.dotEnds == 1, "with blue and a DoT running out")
     equal(#sample.advice, 2, "and what to cast in its windows")
+    local icons = drawnOnBar(ns, "adviceEdge")
     equal(#drawnOnBar(ns, "advice"), 2, "drawn over them")
+    -- The bar's label goes under it, where it cannot cover them.
+    local badge = bar.parts.handle.badge.points[1]
+    check(badge.point == "TOP" and badge.relativePoint == "BOTTOM" and badge.y < 0, "the label under the bar")
+    for _, edge in ipairs(icons) do
+        check(edge.points[1].point == "BOTTOM" and edge.points[1].y > 0, "the icons over it")
+    end
     Mock.Advance(6 + 1)
     check(bar.Shown().key == "drainLife", "then Drain Life")
     SlashCmdList.FELWATCH("")
@@ -2334,8 +2359,7 @@ test("channel bar: settings, samples while arranging, and spells left out", func
     ns:Fire("SETTINGS_CHANGED")
     Mock.Channel(IDS.drainLife, 5)
     check(bar.anchor:IsVisible(), "shown")
-    equal(#drawnOnBar(ns, "band") + #drawnOnBar(ns, "tick"), 0, "plain")
-    check(not bar.parts.lock:IsShown(), "no shading for the global either")
+    equal(#drawnOnBar(ns, "lane") + #drawnOnBar(ns, "tick"), 0, "plain")
     Mock.StopChannel()
 
     -- The whole bar switched off.
@@ -2475,7 +2499,7 @@ test("channel bar: Wrack says what to cast in each window", function()
     local edges = drawnOnBar(ns, "adviceEdge")
     check(edges[1].color[1] > 0.9 and edges[1].color[3] < 0.5, "Nightfall's in gold")
     local trackWidth = ns.cfg.channel.width - ns.cfg.channel.height - 3
-    near(edges[1].points[1].x, trackWidth * 1.5 / 6, "over where the first window opens")
+    near(edges[1].points[1].x, trackWidth * 4.5 / 6, "over where the first window opens, draining")
     check(edges[1].points[1].y > 0, "above the bar")
     equal(edges[1].alpha, 1, "the next one bright")
     check(edges[2].alpha < 1, "the later one dimmer")
