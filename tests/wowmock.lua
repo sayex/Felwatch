@@ -348,6 +348,10 @@ function Methods:SetColorTexture(r, g, b)
     assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "SetColorTexture needs numbers")
     self.color = { r, g, b }
 end
+function Methods:SetStatusBarColor(r, g, b, a)
+    assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "SetStatusBarColor needs numbers")
+    self.color = { r, g, b, a }
+end
 function Methods:SetMinMaxValues(low, high) owned(self, "SetMinMaxValues"); self.minValue, self.maxValue = low, high end
 function Methods:SetValue(value)
     owned(self, "SetValue")
@@ -485,6 +489,7 @@ local EVENTS = set [[
     BAG_UPDATE_DELAYED UNIT_AURA UNIT_PET UNIT_HEALTH UNIT_MAXHEALTH UNIT_INVENTORY_CHANGED
     UNIT_SPELLCAST_SUCCEEDED NAME_PLATE_UNIT_ADDED NAME_PLATE_UNIT_REMOVED
     ADDON_RESTRICTION_STATE_CHANGED SPELL_ACTIVATION_OVERLAY_GLOW_SHOW SPELL_ACTIVATION_OVERLAY_GLOW_HIDE
+    UNIT_SPELLCAST_CHANNEL_START UNIT_SPELLCAST_CHANNEL_UPDATE UNIT_SPELLCAST_CHANNEL_STOP
 ]]
 
 local function NewWorld()
@@ -501,6 +506,9 @@ local function NewWorld()
         --   "works"   an opaque aura while it exists, nothing once it is gone
         instanceLookup = "errors",
         auraContainer = false,  -- the client offers Blizzard_AuraContainer to addons
+        castsHidden = false,    -- the player's channel and cooldowns are secret
+        channel = nil,          -- { spellId, start, finish } while the player channels
+        gcd = nil,              -- { start, duration } of the global cooldown
         combat = false, dead = false, mounted = false, taxi = false, resting = false, grouped = false,
         instanceType = "none",
         spellNames = {}, knownSpells = {}, castTimes = {},
@@ -644,6 +652,37 @@ local function install()
             }
         end,
     }
+    -- The global cooldown, read through its stand-in spell.
+    C_Spell.GetSpellCooldown = function(id)
+        assert(type(id) == "number", "GetSpellCooldown needs a spell ID here")
+        if id ~= 61304 then return nil end
+        local gcd = world.gcd
+        local active = gcd ~= nil and Mock.time < gcd.start + gcd.duration
+        local info = {
+            startTime = active and gcd.start or 0, duration = active and gcd.duration or 0,
+            isEnabled = true, isActive = active, modRate = 1,
+        }
+        if world.castsHidden then
+            info.startTime, info.duration = Mock.Secret(info.startTime), Mock.Secret(info.duration)
+        end
+        return info
+    end
+    C_Spell.IsCurrentSpell = function(id)
+        assert(type(id) == "number", "IsCurrentSpell needs a spell ID here")
+        local channel = world.channel
+        return channel ~= nil and Mock.time < channel.finish and channel.spellId == id
+    end
+    _G.UnitChannelInfo = function(unit)
+        local channel = world.channel
+        if unit ~= "player" or not channel or Mock.time >= channel.finish then return nil end
+        local name = world.spellNames[channel.spellId]
+        local values = { name, name, 136000 + channel.spellId % 1000, channel.start * 1000, channel.finish * 1000,
+            false, false, channel.spellId }
+        if world.castsHidden then
+            for _, index in ipairs({ 1, 2, 3, 4, 5, 8 }) do values[index] = Mock.Secret(values[index]) end
+        end
+        return unpack(values, 1, 8)
+    end
     _G.C_SpellBook = {
         IsSpellKnownOrInSpellBook = function(id) return world.knownSpells[id] == true end,
     }
@@ -885,6 +924,29 @@ function Mock.Advance(seconds, step)
             end
         end
     end
+end
+
+-- The player starts channelling a spell for `seconds`, which sets off the
+-- global cooldown (1.5 seconds unless `gcd` says otherwise).
+function Mock.Channel(spellId, seconds, gcd)
+    local world = Mock.world
+    world.channel = { spellId = spellId, start = Mock.time, finish = Mock.time + seconds }
+    world.gcd = { start = Mock.time, duration = gcd or 1.5 }
+    local id = world.castsHidden and Mock.Secret(spellId) or spellId
+    Mock.Fire("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-0-1", id)
+end
+
+-- Damage taken pushes the end of the channel back by `seconds`.
+function Mock.PushChannel(seconds)
+    local channel = assert(Mock.world.channel, "no channel to push")
+    channel.finish = channel.finish - seconds
+    Mock.Fire("UNIT_SPELLCAST_CHANNEL_UPDATE", "player", "Cast-0-1", channel.spellId)
+end
+
+function Mock.StopChannel()
+    local channel = Mock.world.channel
+    Mock.world.channel = nil
+    Mock.Fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-0-1", channel and channel.spellId or 0)
 end
 
 function Mock.AddAura(unit, spellId, options)

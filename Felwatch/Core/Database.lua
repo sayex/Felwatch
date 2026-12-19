@@ -41,6 +41,19 @@ ns.defaults = {
             textIcons = true,
         },
     },
+    -- The channel bar: your channels, their ticks, and in blue where a
+    -- global cooldown can be spent without losing anything.
+    channel = {
+        enabled = true, width = 260, height = 20, alpha = 1, x = 0, y = -205,
+        -- "fill": time runs left to right and what is still to come is on
+        -- the dark of the bar, where the blue reads best. "drain" empties
+        -- like the game's own channel bar.
+        direction = "fill",
+        icon = true, name = true, time = true, ticks = true,
+        windows = true,       -- blue where a global fits
+        bonus = true,         -- Wrack: your DoTs' bonus ticks, and where one runs out
+        spells = { drainLife = true, drainSoul = true, wrack = true, healthFunnel = true, rainOfFire = true, hellfire = true },
+    },
     trackers = {
         armor = true, soulLink = true, healthstone = true, soulstone = true, weaponStone = true,
         shards = true, pet = true,
@@ -197,5 +210,6 @@ function ns.ResetPositions()
             group.x, group.y = base.x, base.y
         end
     end
+    ns.cfg.channel.x, ns.cfg.channel.y = ns.defaults.channel.x, ns.defaults.channel.y
     ns:Fire("SETTINGS_CHANGED")
 end
