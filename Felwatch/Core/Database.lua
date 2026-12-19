@@ -47,13 +47,12 @@ ns.defaults = {
     -- global cooldown can be spent without losing anything.
     channel = {
         enabled = true, width = 260, height = 20, alpha = 1, x = 0, y = -205,
-        -- "fill": time runs left to right and what is still to come is on
-        -- the dark of the bar, where the blue reads best. "drain" empties
-        -- like the game's own channel bar.
-        direction = "fill",
+        -- "drain" empties like the game's own channel bar. "fill": time
+        -- runs left to right instead.
+        direction = "drain",
+        -- ticks: the channel's own, or on Wrack your DoTs' bonus ticks
         icon = true, name = true, time = true, ticks = true,
-        windows = true,       -- blue where a global fits
-        bonus = true,         -- Wrack: your DoTs' bonus ticks, and where one runs out
+        windows = true,       -- a blue lane where a global fits
         advice = true,        -- Wrack: what to cast in each window
         spells = { drainLife = true, drainSoul = true, wrack = true, healthFunnel = true, rainOfFire = true, hellfire = true },
     },

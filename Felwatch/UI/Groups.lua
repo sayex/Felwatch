@@ -76,7 +76,9 @@ end
 
 -- The outline and title that mark a frame while arranging, and the handle
 -- it is dragged by. getCfg returns where the frame's position is kept.
-function UI.NewHandle(anchor, getCfg)
+-- options.badgeBelow puts the name under the frame instead of over it, for
+-- a frame that draws above itself (the channel bar's icons of what to cast).
+function UI.NewHandle(anchor, getCfg, options)
     local handle = CreateFrame("Button", nil, anchor)
     handle:SetFrameLevel(anchor:GetFrameLevel() + 20)
     handle:EnableMouse(true)
@@ -91,7 +93,11 @@ function UI.NewHandle(anchor, getCfg)
     handle.line:SetAllPoints(handle.fill)
     handle.badge = ns.Shape(handle, ns.Media.bevel, "ARTWORK")
     handle.badge:SetHeight(18)
-    handle.badge:SetPoint("BOTTOM", handle.fill, "TOP", 0, 3)
+    if options and options.badgeBelow then
+        handle.badge:SetPoint("TOP", handle.fill, "BOTTOM", 0, -3)
+    else
+        handle.badge:SetPoint("BOTTOM", handle.fill, "TOP", 0, 3)
+    end
     handle.badgeLine = ns.Shape(handle, ns.Media.edgeFine, "ARTWORK", 1)
     handle.badgeLine:SetAllPoints(handle.badge)
     handle.title = handle:CreateFontString(nil, "OVERLAY")
