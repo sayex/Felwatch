@@ -779,6 +779,350 @@ test("Soul Shards: counted, flagged when low or gone", function()
     equal(state(ns, "shards").count, 0, "count")
 end)
 
+---------------------------------------------------------------------------
+-- The Soul Shard limit
+---------------------------------------------------------------------------
+-- `loose` shards in the backpack after `others` (item IDs), and when
+-- `inSoulBag` is given, that many in a 28-slot soul bag in bag slot 1.
+local function shardBags(world, loose, inSoulBag, others)
+    local backpack = {}
+    for _, id in ipairs(others or {}) do
+        backpack[#backpack + 1] = { id = id }
+    end
+    for _ = 1, loose do
+        backpack[#backpack + 1] = { id = SOUL_SHARD }
+    end
+    world.bags[0] = backpack
+    if inSoulBag then
+        local bag = {}
+        for _ = 1, inSoulBag do
+            bag[#bag + 1] = { id = SOUL_SHARD }
+        end
+        world.bags[1] = bag
+        world.bagSizes[1] = 28
+        world.bagFamily[1] = 4
+    end
+end
+
+-- Soul Shards in one bag, as the player would count them.
+local function shardsIn(world, bag)
+    local count = 0
+    for slot = 1, world.bagSizes[bag] or 16 do
+        local item = world.bags[bag] and world.bags[bag][slot]
+        if item and item.id == SOUL_SHARD then
+            count = count + (item.count or 1)
+        end
+    end
+    return count
+end
+
+local function keepShards(ns, keep)
+    ns.cfg.deleteExtraShards = true
+    ns.cfg.keepShards = keep
+    ns:Fire("SETTINGS_CHANGED")
+end
+
+-- The frame Felwatch reads key presses with, if it has taken the keyboard.
+local function keyListener()
+    for index = 1, #Mock.frames do
+        local frame = Mock.frames[index]
+        if frame:IsKeyboardEnabled() then
+            return frame
+        end
+    end
+    return nil
+end
+
+-- How many chat lines contain this text.
+local function said(text)
+    local count = 0
+    for _, line in ipairs(Mock.chat) do
+        if line:find(text, 1, true) then
+            count = count + 1
+        end
+    end
+    return count
+end
+
+local function bindingBody(name)
+    local file = assert(io.open(ADDON .. "/Bindings.xml", "r"))
+    local xml = file:read("*a")
+    file:close()
+    local header, body = xml:match('<Binding name="' .. name .. '" header="(%w+)"[^>]*>(.-)</Binding>')
+    check(body, "Bindings.xml has " .. name)
+    return body, header
+end
+
+test("Soul Shard limit: off to begin with, and then nothing is deleted", function()
+    local ns, world = boot({ setup = function(w) shardBags(w, 10, 20) end })
+    equal(ns.cfg.deleteExtraShards, false, "off by default")
+    for _ = 1, 5 do
+        Mock.Click()
+        settle()
+    end
+    equal(#Mock.deleted, 0, "nothing deleted")
+    equal(shardsIn(world, 0) + shardsIn(world, 1), 30, "every shard kept")
+end)
+
+test("Soul Shard limit: each click deletes one over the limit, ordinary bags before the soul bag", function()
+    -- One shard in the backpack, 20 in a soul bag in bag slot 1, and two
+    -- in an ordinary bag after it.
+    local ns, world = boot({ setup = function(w)
+        shardBags(w, 1, 20, { 9421, 16896 })
+        w.bags[2] = { { id = SOUL_SHARD }, { id = SOUL_SHARD } }
+    end })
+    equal(state(ns, "shards").count, 23, "shards in every bag are counted, the soul bag's too")
+    keepShards(ns, 20)
+
+    Mock.Click()
+    equal(#Mock.deleted, 1, "one shard per click")
+    Mock.Click()
+    equal(#Mock.deleted, 1, "the next click waits for the bags to catch up")
+    settle()
+    Mock.Click()
+    settle()
+    Mock.Click()
+    settle()
+    equal(#Mock.deleted, 3, "three over the limit, three deleted")
+    equal(shardsIn(world, 0) + shardsIn(world, 2), 0, "the ordinary bags' shards went first")
+    equal(shardsIn(world, 1), 20, "the soul bag kept all of its own")
+    Mock.Click()
+    settle()
+    equal(#Mock.deleted, 3, "nothing more once at the limit")
+    equal(state(ns, "shards").count, 20, "the counter follows")
+    equal(world.bags[0][1].id, 9421, "the other items stay")
+    equal(world.bags[0][2].id, 16896, "all of them")
+
+    -- Over the limit with only the soul bag left: its last shards go.
+    ns.cfg.keepShards = 18
+    Mock.Click()
+    settle()
+    Mock.Click()
+    settle()
+    equal(shardsIn(world, 1), 18, "from the soul bag")
+    check(world.bags[1][18] ~= nil and world.bags[1][19] == nil, "its last slots first")
+
+    for _, id in ipairs(Mock.deleted) do
+        equal(id, SOUL_SHARD, "only Soul Shards deleted")
+    end
+    equal(#Mock.blocked, 0, "never more than the game allows")
+    equal(said("deleted a Soul Shard over your limit of 20"), 1, "said once, not on every click")
+    check(world.held == nil, "the cursor is left empty")
+end)
+
+test("Soul Shard limit: waits for the end of combat, and leaves the cursor alone", function()
+    local ns, world = boot({ setup = function(w) shardBags(w, 6) end })
+    keepShards(ns, 5)
+    Mock.SetCombat(true, true)
+    settle()
+    Mock.Click()
+    Mock.PressKey("1")
+    settle()
+    equal(#Mock.deleted, 0, "nothing in combat")
+    equal(Mock.keysToGame[1], "1", "the key still casts")
+    Mock.SetCombat(false, false)
+    settle()
+
+    -- The player is dragging an item of their own.
+    C_Container.PickupContainerItem(0, 1)
+    Mock.Click()
+    settle()
+    equal(#Mock.deleted, 0, "a drag is left alone")
+    check(world.held and world.held.bag == 0 and world.held.slot == 1, "still on the cursor")
+    ClearCursor()
+
+    Mock.Click()
+    settle()
+    equal(#Mock.deleted, 1, "out of combat with the cursor free")
+    equal(shardsIn(world, 0), 5, "down to the limit")
+end)
+
+test("Soul Shard limit: a stack gives up one shard, and nothing else is ever deleted", function()
+    local ns, world = boot({ setup = function(w) w.bags[0] = { { id = SOUL_SHARD, count = 5 }, { id = 9421 } } end })
+    keepShards(ns, 3)
+    Mock.Click()
+    equal(world.bags[0][1].count, 4, "one split off the stack")
+    settle()
+
+    -- Whatever lands on the cursor is checked before anything is deleted.
+    world.wrongPickup = 9421
+    Mock.Click()
+    settle()
+    equal(#Mock.deleted, 1, "an item that is not a Soul Shard is not deleted")
+    check(world.held == nil and not world.bags[0][1].locked, "it went back")
+    equal(world.bags[0][1].count, 4, "the stack is as it was")
+end)
+
+test("Soul Shard limit: if the game turns down key presses, the key binding and /fw shards still work", function()
+    local saved = { setupDone = true }
+    local function setup(w)
+        shardBags(w, 9)
+        w.inputCounts = false
+    end
+    local ns, world = boot({ saved = saved, setup = setup })
+    keepShards(ns, 5)
+    Mock.PressKey("W")
+    settle()
+    equal(#Mock.deleted, 0, "turned down")
+    equal(#Mock.blocked, 1, "asked once")
+    check(world.held == nil, "the shard is not left on the cursor")
+    equal(shardsIn(world, 0), 9, "it is back in its slot")
+    equal(said("would not let Felwatch delete a Soul Shard on a key press or click"), 1,
+        "and the player is told what to do")
+    Mock.PressKey("W")
+    Mock.Click()
+    settle()
+    equal(#Mock.blocked, 1, "key presses and clicks stop asking")
+
+    -- The key binding, as the game runs it from Bindings.xml.
+    local body, header = bindingBody("FELWATCH_DELETE_SHARD")
+    equal(rawget(_G, "BINDING_HEADER_" .. header), "Felwatch", "the binding's header is named")
+    check(rawget(_G, "BINDING_NAME_FELWATCH_DELETE_SHARD"), "the binding is named")
+    Mock.PressBinding(body)
+    settle()
+    equal(#Mock.deleted, 1, "a key press deletes one")
+    Mock.Hardware(SlashCmdList.FELWATCH, "shards")
+    settle()
+    equal(#Mock.deleted, 2, "so does /fw shards")
+    equal(said("deleted a Soul Shard; 2 more over your limit of 5."), 1, "and says how many are left")
+    check(ns.Shards.Diagnostics():find("turned one down", 1, true), "/fw debug says why clicks are off")
+
+    -- After a reload on the same client build, they are not tried again...
+    ns, world = boot({ saved = saved, setup = setup })
+    equal(ns.cfg.deleteExtraShards, true, "the limit is saved")
+    Mock.PressKey("W")
+    Mock.Click()
+    settle()
+    equal(#Mock.blocked, 0, "not asked on this build")
+    -- ...until the limit is switched on again.
+    world.inputCounts = true
+    SlashCmdList.FELWATCH("")
+    local toggle
+    for index = 1, #Mock.frames do
+        local object = Mock.frames[index]
+        if object.kind == "Button" and rawget(object, "label") == "Delete Soul Shards over a limit" then
+            toggle = object
+        end
+    end
+    check(toggle, "the toggle is on the General page")
+    toggle:Click()
+    equal(ns.cfg.deleteExtraShards, false, "switched off")
+    toggle:Click()
+    equal(ns.cfg.deleteExtraShards, true, "and on")
+    Mock.PressKey("W")
+    settle()
+    equal(#Mock.deleted, 1, "key presses try again")
+    equal(#Mock.swallowed, 0, "every key reached the game")
+end)
+
+test("Soul Shard limit: every key press deletes one, and every key still reaches the game", function()
+    local ns, world = boot({ setup = function(w) shardBags(w, 4, 20) end })
+    check(keyListener() == nil, "the keyboard is left alone while the limit is off")
+    Mock.PressKey("W")
+    equal(#Mock.deleted, 0, "nothing deleted while off")
+
+    keepShards(ns, 20)
+    check(keyListener() ~= nil, "key presses are seen once it is on")
+    for _, key in ipairs({ "W", "A", "1", "2", "SPACE", "S" }) do
+        Mock.PressKey(key)
+        settle()
+    end
+    equal(#Mock.deleted, 4, "one per key press, down to the limit")
+    equal(shardsIn(world, 0), 0, "from the backpack")
+    equal(shardsIn(world, 1), 20, "the soul bag's are kept")
+    equal(table.concat(Mock.keysToGame, " "), "W W A 1 2 SPACE S", "every key went on to the game")
+    equal(#Mock.swallowed, 0, "none was kept from it")
+
+    -- More shards over the limit than the backpack holds: the soul bag
+    -- gives up its own too.
+    ns.cfg.keepShards = 18
+    Mock.PressKey("W")
+    settle()
+    Mock.PressKey("W")
+    settle()
+    equal(shardsIn(world, 1), 18, "the soul bag down to the limit")
+
+    -- Switched off, the keyboard is let go.
+    ns.cfg.deleteExtraShards = false
+    ns:Fire("SETTINGS_CHANGED")
+    check(keyListener() == nil, "the keyboard is let go")
+    Mock.PressKey("W")
+    equal(Mock.keysToGame[#Mock.keysToGame], "W", "keys still reach the game")
+    check(ns.Shards.Diagnostics():find("off", 1, true), "/fw debug says it is off")
+end)
+
+test("Soul Shard limit: the keyboard is only taken out of combat, and only if keys will go on", function()
+    local ns, world = boot({ setup = function(w) shardBags(w, 7) end })
+    -- Switched on in the middle of a fight.
+    Mock.SetCombat(true, true)
+    keepShards(ns, 5)
+    check(keyListener() == nil, "not in combat")
+    equal(#Mock.blocked, 0, "and the game is not asked to")
+    check(ns.Shards.Diagnostics():find("from the end of combat", 1, true), "/fw debug says when")
+    Mock.PressKey("1")
+    equal(#Mock.deleted, 0, "nothing deleted")
+    Mock.SetCombat(false, false)
+    check(keyListener() ~= nil, "taken once the fight is over")
+    Mock.PressKey("W")
+    settle()
+    equal(#Mock.deleted, 1, "and the next key press deletes")
+
+    -- Logging in with the limit on while in combat waits as well.
+    local saved = Mock.savedVariables
+    ns, world = boot({ saved = saved, setup = function(w)
+        shardBags(w, 7)
+        w.combat = true
+    end })
+    check(keyListener() == nil, "a login in combat waits")
+    Mock.SetCombat(false, false)
+    check(keyListener() ~= nil, "until the fight is over")
+
+    -- A client that will not let a frame pass keys on: the keyboard is never
+    -- taken, the game is asked once, and world clicks still delete.
+    ns, world = boot({ saved = saved, setup = function(w)
+        shardBags(w, 7)
+        w.propagateRefused = true
+    end })
+    check(keyListener() == nil, "never taken when keys might not go on")
+    Mock.PressKey("W")
+    equal(Mock.keysToGame[1], "W", "the key reached the game")
+    equal(#Mock.deleted, 0, "nothing deleted by it")
+    ns:Fire("SETTINGS_CHANGED")
+    Mock.SetCombat(true, true)
+    Mock.SetCombat(false, false)
+    equal(#Mock.blocked, 1, "asked once a session")
+    check(ns.Shards.Diagnostics():find("clicks only", 1, true), "/fw debug says why")
+    Mock.Click()
+    settle()
+    equal(#Mock.deleted, 1, "a click on the world still deletes")
+    equal(#Mock.swallowed, 0, "no key was ever kept from the game")
+end)
+
+test("Soul Shard limit: the options set it, and /fw shards explains itself", function()
+    local ns = boot()
+    Mock.Hardware(SlashCmdList.FELWATCH, "shards")
+    equal(said("Deleting the ones over a limit is off"), 1, "says the limit is off")
+    equal(#Mock.deleted, 0, "and deletes nothing")
+
+    SlashCmdList.FELWATCH("")
+    local slider
+    for _, text in ipairs(Mock.fontStrings) do
+        if text.text == "Most Soul Shards to keep" then
+            slider = text.parent.slider
+        end
+    end
+    check(slider, "the limit has a slider")
+    slider:SetValue(12)
+    equal(ns.cfg.keepShards, 12, "the slider sets the limit")
+    slider:SetValue(0)
+    equal(ns.cfg.keepShards, 1, "a limit of at least one")
+    ns.cfg.keepShards = 10
+    ns.cfg.deleteExtraShards = true
+    Mock.Hardware(SlashCmdList.FELWATCH, "shards")
+    equal(said("you have 4 Soul Shards, within your limit of 10."), 1, "under the limit")
+    equal(#Mock.deleted, 0, "nothing deleted")
+end)
+
 test("Healthstone and Soulstone reminders follow the bags", function()
     local ns = boot()
     settle()
@@ -2386,6 +2730,8 @@ test("touches only the globals it is meant to", function()
             or name == "FelwatchDB" or name == "FelwatchOptions" or name == "FelwatchSetup"
             or name == "Felwatch_OnAddonCompartmentClick" or name == "FelwatchMinimapButton"
             or name == "FelwatchChannelBar"
+            or name == "Felwatch_DeleteExtraShard" or name == "BINDING_HEADER_FELWATCH"
+            or name == "BINDING_NAME_FELWATCH_DELETE_SHARD"
             or name:find("^FelwatchGroup_") ~= nil
         if not expected then
             leaked[#leaked + 1] = name

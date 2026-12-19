@@ -315,6 +315,7 @@ local function BuildOverview()
         { "/fw setup", "Choose which features are on." },
         { "/fw unlock", "Show the frames and drag them." },
         { "/fw lock", "Lock the frames in place." },
+        { "/fw shards", "Delete a Soul Shard over your limit." },
         { "/fw debug", "Report what the game lets Felwatch see." },
     }) do
         commands:Add(Kit.Pair(commands, entry[1], entry[2]), 0)
@@ -374,11 +375,25 @@ local function BuildGeneral()
         function() return cfg().expiringBuff end, function(value) ns.cfg.expiringBuff = value end, Seconds), 8)
     behaviour:Add(Kit.Slider(behaviour, "Target effect running out at", 1, 10, 0.5,
         function() return cfg().expiringDot end, function(value) ns.cfg.expiringDot = value end, Seconds), 8)
-    behaviour:Add(Kit.Slider(behaviour, "Warn at this many Soul Shards", 0, 10, 1,
-        function() return cfg().shardWarn end, function(value) ns.cfg.shardWarn = value end), 8)
     behaviour:Add(Kit.Segmented(behaviour, "Remind me to use a Soulstone", {
         { "never", "Never" }, { "group", "In a group" }, { "always", "Always" },
     }, function() return cfg().soulstoneApply end, function(value) ns.cfg.soulstoneApply = value end))
+
+    local shards = page:Card("Soul Shards", 2)
+    shards:Add(Kit.Slider(shards, "Warn at this many Soul Shards", 0, 10, 1,
+        function() return cfg().shardWarn end, function(value) ns.cfg.shardWarn = value end), 8)
+    shards:Add(Kit.Toggle(shards, "Delete Soul Shards over a limit", function() return cfg().deleteExtraShards end,
+        function(value)
+            ns.cfg.deleteExtraShards = value
+            if value then
+                ns.Shards.AllowInput()
+            end
+        end, { hint = "In every bag. Shards in a soul bag go last." }))
+    shards:Add(Kit.Slider(shards, "Most Soul Shards to keep", 1, 40, 1,
+        function() return cfg().keepShards end, function(value) ns.cfg.keepShards = value end), 8)
+    shards:Add(Kit.Note(shards, "The game lets an addon delete one item per key press or click, so each one "
+        .. "you make out of combat deletes a shard over the limit. A key of its own is under Key Bindings, "
+        .. "AddOns, and /fw shards does the same."))
 
     page:Layout()
 end
