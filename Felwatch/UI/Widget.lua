@@ -11,11 +11,14 @@
 -- the manner of WeakAuras and EverAuras: the spell icon with a black
 -- pixel round it and its time in the game's font, large and outlined.
 -- One that is fine carries no colour. Colour is kept for what wants
--- attention: an edge and a glow in the status colour, the time in that
--- colour, and a missing spell's icon washed red like a button the game
--- will not let you press. Rings and bars are always in the status colour,
--- and bars use the game's own bar texture. The game-drawn displays in
--- UI/Engine.lua are built from this same widget, so they look the same.
+-- attention, and it goes behind the icon, never over it: a band of the
+-- status colour round the icon and a glow behind that, and the time in
+-- that colour. The icon itself always keeps its own colours, so it stands
+-- out against the colour behind it; only an idle tracker is greyed. A
+-- round tracker's ring sits round its icon rather than on it. Rings and
+-- bars are always in the status colour, and bars use the game's own bar
+-- texture. The game-drawn displays in UI/Engine.lua are built from this
+-- same widget, so they look the same.
 local _, ns = ...
 
 local FX = ns.FX
@@ -28,6 +31,11 @@ Widget.__index = Widget
 ns.Widget = Widget
 
 local CAPTION_HEIGHT = 13
+-- RingThin.tga has a dark line from 26.6/64 of its width from the centre,
+-- then its coloured band; inside that only a faint shadow. A ring this many
+-- times the icon's width starts its dark line at the icon's edge, so the
+-- colour sits round the icon with nothing between them.
+local RING_SCALE = 64 / 53.2
 
 -- On-screen text is in the game's font, outlined.
 local function Font(text, size)
@@ -68,6 +76,16 @@ function Widget.New(parent)
     local body = CreateFrame("Frame", nil, frame)
     body:SetFrameLevel(level + 2)
     self.body = body
+    -- Behind the plate, reaching past it: the status colour of a square
+    -- tracker that wants attention, in a black outline. It frames the icon
+    -- without covering any of it.
+    self.backLine = body:CreateTexture(nil, "BACKGROUND", nil, -8)
+    self.backLine:SetTexture(Media.flat)
+    self.backLine:SetVertexColor(0, 0, 0)
+    self.backLine:Hide()
+    self.back = body:CreateTexture(nil, "BACKGROUND", nil, -7)
+    self.back:SetTexture(Media.flat)
+    self.back:Hide()
     self.plate = body:CreateTexture(nil, "BACKGROUND")
     self.plate:SetTexture(Media.flat)
     self.plate:SetVertexColor(0, 0, 0)
@@ -105,17 +123,15 @@ function Widget.New(parent)
     Try(cooldown.SetSwipeColor, cooldown, 0, 0, 0, 0.72)
     self.cooldown = cooldown
 
-    -- Over the icon and its swipe: the coloured edge of a square tracker
-    -- that wants attention, and the ring of a round one.
+    -- The ring of a round tracker, round the icon and its swipe. Its band
+    -- starts where the icon ends, so it frames the icon rather than
+    -- covering its edge.
     local trim = CreateFrame("Frame", nil, body)
     trim:SetAllPoints()
     trim:SetFrameLevel(level + 4)
-    self.edge = ns.Shape(trim, Media.iconEdge, "ARTWORK")
-    self.edge:SetAllPoints()
-    self.edge:Hide()
     self.ring = trim:CreateTexture(nil, "ARTWORK")
     self.ring:SetTexture(Media.ringThin)
-    self.ring:SetAllPoints()
+    self.ring:SetPoint("CENTER", body, "CENTER", 0, 0)
 
     -- Timer bar: the game's own bar texture over a dark back that reaches
     -- a pixel past it, as an edge.
@@ -207,21 +223,34 @@ function Widget:Layout(cfg)
     body:SetPoint(linear and "LEFT" or "TOP", frame, linear and "LEFT" or "TOP", 0, 0)
     body:SetShown(not bare)
 
-    -- A square icon leaves one pixel of its black plate showing; a round
-    -- one reaches in under its ring.
+    -- A square icon leaves one pixel of its black plate showing. A round
+    -- one is a little smaller, and its ring is sized to start where the
+    -- icon ends.
     local round = style == "orbs"
-    local inset = round and max(2, floor(size * 0.07 + 0.5)) or 1
+    local inset = round and max(2, floor(size * 0.08 + 0.5)) or 1
     icon:ClearAllPoints()
     icon:SetPoint("TOPLEFT", body, "TOPLEFT", inset, -inset)
     icon:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -inset, inset)
     self:SetRound(round)
     self.ring:SetShown(round)
+    local ringSize = (size - inset * 2) * RING_SCALE
+    self.ring:SetSize(ringSize, ringSize)
     FX.FitSparkle(self.sparkle, body, size, style == "orbs")
+
+    -- The colour behind a square icon: a band of it, then a black pixel.
+    local band = max(2, floor(size * 0.05 + 0.5))
+    self.back:ClearAllPoints()
+    self.back:SetPoint("TOPLEFT", body, "TOPLEFT", -band, band)
+    self.back:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", band, -band)
+    self.backLine:ClearAllPoints()
+    self.backLine:SetPoint("TOPLEFT", body, "TOPLEFT", -band - 1, band + 1)
+    self.backLine:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", band + 1, -band - 1)
 
     halo:ClearAllPoints()
     halo:SetPoint("CENTER", body, "CENTER", 0, 0)
     if style == "orbs" then
-        halo:SetSize(size * 1.1, size * 1.1)
+        -- A soft ring of colour just outside the ring.
+        halo:SetSize(ringSize * 1.3, ringSize * 1.3)
         self.haloGlow:Hide()
         self.haloDisc:Show()
     else
@@ -263,7 +292,8 @@ function Widget:Layout(cfg)
             end
             value:SetPoint("RIGHT", frame, "RIGHT", 0, 0)
         else
-            caption:SetPoint("TOP", body, "BOTTOM", 0, -2)
+            -- Clear of the colour behind a square icon.
+            caption:SetPoint("TOP", body, "BOTTOM", 0, style == "icons" and -(band + 2) or -2)
             caption:SetWidth(size + (cfg.spacing or 0))
             local healthHeight = max(3, floor(size * 0.1))
             health:SetHeight(healthHeight)
@@ -317,22 +347,21 @@ function Widget:Apply(state)
 
     local icon = self.icon
     icon:SetTexture(state.icon or Media.question)
-    -- Something missing keeps its full colour, to stand out; only idle
-    -- trackers are greyed.
+    -- The icon keeps its own colours whatever its status, so it stands out
+    -- against the colour behind it. Only an idle tracker is greyed.
     icon:SetDesaturated(status == "idle")
     if status == "idle" then
         icon:SetVertexColor(0.5, 0.5, 0.5)
-    elseif status == "missing" then
-        -- Washed in its status colour, as the game washes a button red
-        -- when it cannot be used.
-        icon:SetVertexColor(0.45 + 0.55 * r, 0.45 + 0.55 * g, 0.45 + 0.55 * b)
     else
         icon:SetVertexColor(1, 1, 1)
     end
-    -- Only what wants attention gets a coloured edge; a round tracker has
-    -- its ring instead.
-    self.edge:SetShown(alert and not self.round)
-    self.edge:SetVertexColor(r, g, b)
+    -- Only a square icon that wants attention gets the colour behind it. A
+    -- round one has its ring; on a line or a bar, the bar or the words
+    -- carry the colour.
+    local backed = alert and not self.round and not self.linear
+    self.back:SetShown(backed)
+    self.backLine:SetShown(backed)
+    self.back:SetVertexColor(r, g, b)
     self.ring:SetVertexColor(r, g, b)
     self.body:SetAlpha(status == "idle" and 0.55 or 1)
 

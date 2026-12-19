@@ -5,8 +5,8 @@
 -- a status line along the bottom. The page on the right is parchment: a
 -- title, a line about it, and its settings in sections over two columns
 -- that scroll when they run long. The first page is an overview: figures
--- at a glance, the four frames with what each is set to, and the things
--- done most often. Built from the parts in UI/Kit.lua.
+-- at a glance, the frames with what each is set to, and the things done
+-- most often. Built from the parts in UI/Kit.lua.
 local _, ns = ...
 
 local Kit = ns.Kit
@@ -30,7 +30,7 @@ local TILE_HEIGHT, TILE_GAP = 66, 10
 -- The sidebar's two sets of pages.
 local NAV = {
     { title = "Felwatch", pages = { "overview", "general", "profiles" } },
-    { title = "Frames", pages = { "reminders", "target", "procs", "status" } },
+    { title = "Frames", pages = { "reminders", "target", "procs", "status", "channel" } },
 }
 
 local frame
@@ -141,8 +141,29 @@ local GROW_CHOICES = {
 }
 local GROUP_ICONS = { reminders = "demonArmor", target = "corruption", procs = "shadowTrance" }
 
+-- The channel bar's icon: Wrack once it is learned, Drain Life before.
+local function ChannelIcon()
+    return SpellIcon(ns.Sense.IsKnown("wrack") and "wrack" or "drainLife")
+end
+
 local function GroupIcon(id)
+    if id == "channel" then
+        return ChannelIcon()
+    end
     return id == "status" and ns.Sense.ShardIcon() or SpellIcon(GROUP_ICONS[id])
+end
+
+local DIRECTION_CHOICES = { { "fill", "Fill" }, { "drain", "Drain" } }
+
+-- How many of the channel bar's channels are switched on, and how many.
+local function CountChannels()
+    local on = 0
+    for _, def in ipairs(ns.ChannelDefs) do
+        if ns.cfg.channel.spells[def.key] ~= false then
+            on = on + 1
+        end
+    end
+    return on, #ns.ChannelDefs
 end
 
 local function Named(choices, value)
@@ -174,9 +195,9 @@ end
 ---------------------------------------------------------------------------
 local SHOWN_WHEN = { always = "always shown", combat = "in combat", nocombat = "out of combat" }
 
--- One of the four frames: what it is set to, and a way to its page.
+-- One of the frames: what it is set to, and a way to its page.
 local function FrameRow(parent, id)
-    local info = ns.GroupInfo[id]
+    local info = id == "channel" and ns.ChannelInfo or ns.GroupInfo[id]
     local row = CreateFrame("Button", nil, parent)
     row:SetHeight(44)
     row.label = "Open " .. info.title
@@ -205,12 +226,21 @@ local function FrameRow(parent, id)
     end
 
     function row.Sync()
-        local cfg = ns.cfg.groups[id]
-        local on, total = CountTrackers(id)
+        local channel = id == "channel"
+        local cfg = channel and ns.cfg.channel or ns.cfg.groups[id]
+        local on, total
+        if channel then
+            on, total = CountChannels()
+        else
+            on, total = CountTrackers(id)
+        end
         icon.SetIcon(GroupIcon(id))
         icon.SetOn(cfg.enabled and on > 0)
         if not cfg.enabled then
             summary:SetText("Switched off")
+        elseif channel then
+            summary:SetText(("%s, while you channel, %d of %d on"):format(Named(DIRECTION_CHOICES, cfg.direction),
+                on, total))
         else
             summary:SetText(("%s, %s, %d of %d on"):format(Named(STYLE_CHOICES, cfg.style),
                 SHOWN_WHEN[cfg.show] or cfg.show, on, total))
@@ -245,13 +275,13 @@ local function BuildOverview()
         tiles[1].Set(ns.Sense.ShardIcon(), "Soul Shards", tostring(shards), "in your bags")
         local on, total = CountTrackers()
         tiles[2].Set(SpellIcon("corruption"), "Trackers", ("%d / %d"):format(on, total), "switched on")
-        local shown = 0
+        local shown = ns.cfg.channel.enabled and 1 or 0
         for _, id in ipairs(ns.GroupOrder) do
             if ns.cfg.groups[id].enabled then
                 shown = shown + 1
             end
         end
-        tiles[3].Set(SpellIcon("demonArmor"), "Frames", ("%d / %d"):format(shown, #ns.GroupOrder), "switched on")
+        tiles[3].Set(SpellIcon("demonArmor"), "Frames", ("%d / %d"):format(shown, #ns.GroupOrder + 1), "switched on")
         tiles[4].Set("Interface\\Icons\\INV_Misc_Note_01", "Profile", ns.profileName or "", "in use", true)
     end
     page:Wide(row)
@@ -269,6 +299,7 @@ local function BuildOverview()
     for _, id in ipairs(ns.GroupOrder) do
         frames:Add(FrameRow(frames, id), 2)
     end
+    frames:Add(FrameRow(frames, "channel"), 2)
 
     local arrange = page:Card("Arrange", 2)
     arrange:Add(Kit.Note(arrange, "While this window is open every frame is outlined on screen with samples in it. "
@@ -426,6 +457,78 @@ local function BuildGroup(id)
                 function(value) ns.cfg.trackers[trackerId] = value end,
                 { icon = function() return ns.Trackers.IconFor(def) end }))
         end
+    end
+
+    page:Layout()
+end
+
+---------------------------------------------------------------------------
+-- The channel bar
+---------------------------------------------------------------------------
+local function BuildChannel()
+    local info = ns.ChannelInfo
+    local page = NewPage("channel", info.title, info.hint, ChannelIcon())
+    local cfg = function() return ns.cfg.channel end
+
+    local display = page:Card("Display", 1)
+    display:Add(Kit.Toggle(display, "Enabled", function() return cfg().enabled end, function(value)
+        cfg().enabled = value
+    end))
+    display:Add(Kit.Segmented(display, "Direction", DIRECTION_CHOICES, function() return cfg().direction end,
+        function(value) cfg().direction = value end), 8)
+    display:Add(Kit.Toggle(display, "Spell icon", function() return cfg().icon end, function(value)
+        cfg().icon = value
+    end))
+    display:Add(Kit.Toggle(display, "Spell name", function() return cfg().name end, function(value)
+        cfg().name = value
+    end))
+    display:Add(Kit.Toggle(display, "Time left", function() return cfg().time end, function(value)
+        cfg().time = value
+    end))
+    display:Add(Kit.Toggle(display, "Tick marks", function() return cfg().ticks end, function(value)
+        cfg().ticks = value
+    end))
+
+    local globals = page:Card("Globals", 1)
+    globals:Add(Kit.Toggle(globals, "Blue where a global fits", function() return cfg().windows end,
+        function(value) cfg().windows = value end,
+        { hint = "Spend a global there and you lose nothing. The start is shaded while your own global runs." }))
+    globals:Add(Kit.Toggle(globals, "Wrack: your DoTs' bonus ticks", function() return cfg().bonus end,
+        function(value) cfg().bonus = value end,
+        { hint = "Violet notches, and a red line where one of your DoTs runs out." }))
+    globals:Add(Kit.Toggle(globals, "Wrack: what to cast", function() return cfg().advice end,
+        function(value) cfg().advice = value end,
+        { hint = "An icon over each window: a DoT that is missing or running out, or Shadow Bolt while Nightfall is up." }))
+    globals:Add(Kit.Note(globals, "Drain Life and the other channels: blue starts at each tick once your global "
+        .. "is over, and fades towards the next tick. Stop right on a tick and nothing is wasted."), 6)
+    globals:Add(Kit.Note(globals, "Wrack: your Corruption, Bane of Agony and Siphon Life tick again halfway "
+        .. "between their usual ticks while it runs. Blue marks the gaps between those bonus ticks that a global "
+        .. "fits in, up to the last moment you can start one and have Wrack going again for the next bonus tick. "
+        .. "In blue, Wrack is only dealing its own damage."))
+    globals:Add(Kit.Note(globals, "What to cast: first a DoT of yours missing from the target, then one running out "
+        .. "(in the last window before it does), then Shadow Bolt while Nightfall is up, edged in gold. A window "
+        .. "with no icon is for staying in Wrack. Wrack's own icon at the end: cast it again a moment early, to "
+        .. "catch a bonus tick due just after it ends."))
+
+    local size = page:Card("Size", 2)
+    size:Add(Kit.Slider(size, "Width", 120, 420, 10, function() return cfg().width end, function(value)
+        cfg().width = value
+    end), 8)
+    size:Add(Kit.Slider(size, "Height", 10, 40, 1, function() return cfg().height end, function(value)
+        cfg().height = value
+    end), 8)
+    size:Add(Kit.Slider(size, "Opacity", 0.2, 1, 0.05, function() return cfg().alpha end, function(value)
+        cfg().alpha = value
+    end, Percent))
+
+    -- One tick box per channel, with its icon.
+    local spells = page:Card("Spells", 2)
+    for _, def in ipairs(ns.ChannelDefs) do
+        local key = def.key
+        local spell = ns.Spells[key]
+        spells:Add(Kit.Toggle(spells, spell.en, function() return cfg().spells[key] ~= false end,
+            function(value) cfg().spells[key] = value end,
+            { icon = function() return SpellIcon(key) end }))
     end
 
     page:Layout()
@@ -591,6 +694,7 @@ local function Build()
     for _, id in ipairs(ns.GroupOrder) do
         BuildGroup(id)
     end
+    BuildChannel()
     BuildProfiles()
     BuildSidebar()
     BuildFooter()
