@@ -12,7 +12,7 @@ local IDS = {
     baneDoom = 603, curseElements = 440892, curseWeakness = 11708, siphonLife = 18881,
     shadowTrance = 17941, shadowBolt = 25307, soulLink = 19028, amplifyCurse = 18288,
     summonImp = 688, summonVoidwalker = 697, demonicSacrifice = 18788, createHealthstone = 11730,
-    soulstoneUse = 20765, drainSoul = 11675,
+    soulstoneUse = 20765, drainSoul = 11675, drainLife = 11700, wrack = 1316697,
 }
 local SOUL_SHARD = 6265
 
@@ -779,6 +779,407 @@ test("Soul Shards: counted, flagged when low or gone", function()
     equal(state(ns, "shards").count, 0, "count")
 end)
 
+---------------------------------------------------------------------------
+-- The Soul Shard limit
+---------------------------------------------------------------------------
+-- `loose` shards in the backpack after `others` (item IDs), and when
+-- `inSoulBag` is given, that many in a 28-slot soul bag in bag slot 1.
+local function shardBags(world, loose, inSoulBag, others)
+    local backpack = {}
+    for _, id in ipairs(others or {}) do
+        backpack[#backpack + 1] = { id = id }
+    end
+    for _ = 1, loose do
+        backpack[#backpack + 1] = { id = SOUL_SHARD }
+    end
+    world.bags[0] = backpack
+    if inSoulBag then
+        local bag = {}
+        for _ = 1, inSoulBag do
+            bag[#bag + 1] = { id = SOUL_SHARD }
+        end
+        world.bags[1] = bag
+        world.bagSizes[1] = 28
+        world.bagFamily[1] = 4
+    end
+end
+
+-- Soul Shards in one bag, as the player would count them.
+local function shardsIn(world, bag)
+    local count = 0
+    for slot = 1, world.bagSizes[bag] or 16 do
+        local item = world.bags[bag] and world.bags[bag][slot]
+        if item and item.id == SOUL_SHARD then
+            count = count + (item.count or 1)
+        end
+    end
+    return count
+end
+
+local function keepShards(ns, keep)
+    ns.cfg.deleteExtraShards = true
+    ns.cfg.keepShards = keep
+    ns:Fire("SETTINGS_CHANGED")
+end
+
+-- The frame Felwatch reads key presses with, if it has taken the keyboard.
+local function keyListener()
+    for index = 1, #Mock.frames do
+        local frame = Mock.frames[index]
+        if frame:IsKeyboardEnabled() then
+            return frame
+        end
+    end
+    return nil
+end
+
+-- How many chat lines contain this text.
+local function said(text)
+    local count = 0
+    for _, line in ipairs(Mock.chat) do
+        if line:find(text, 1, true) then
+            count = count + 1
+        end
+    end
+    return count
+end
+
+local function bindingBody(name)
+    local file = assert(io.open(ADDON .. "/Bindings.xml", "r"))
+    local xml = file:read("*a")
+    file:close()
+    local header, body = xml:match('<Binding name="' .. name .. '" header="(%w+)"[^>]*>(.-)</Binding>')
+    check(body, "Bindings.xml has " .. name)
+    return body, header
+end
+
+test("Soul Shard limit: off to begin with, and then nothing is deleted", function()
+    local ns, world = boot({ setup = function(w) shardBags(w, 10, 20) end })
+    equal(ns.cfg.deleteExtraShards, false, "off by default")
+    for _ = 1, 5 do
+        Mock.Click()
+        settle()
+    end
+    equal(#Mock.deleted, 0, "nothing deleted")
+    equal(shardsIn(world, 0) + shardsIn(world, 1), 30, "every shard kept")
+end)
+
+test("options window: every Soul Shard setting is on the Status page, beside the count", function()
+    local ns = boot()
+    SlashCmdList.FELWATCH("")
+    local function find(label)
+        local found
+        for index = 1, #Mock.frames do
+            local object = Mock.frames[index]
+            if rawget(object, "label") == label and object:IsVisible() then
+                check(not found, label .. ": one only")
+                found = object
+            end
+        end
+        return found
+    end
+    -- A control's label, or the words of one, on screen.
+    local function onShow(label)
+        if find(label) then
+            return true
+        end
+        for _, text in ipairs(Mock.fontStrings) do
+            if text.text == label and text:IsVisible() then
+                return true
+            end
+        end
+        return false
+    end
+    local settings = { "Warn at this many Soul Shards", "Delete Soul Shards over a limit", "Most Soul Shards to keep" }
+    find("General"):Click()
+    check(onShow("Hide reminders while resting"), "the General page is showing")
+    for _, label in ipairs(settings) do
+        check(not onShow(label), label .. ": not on the General page")
+    end
+    find("Status"):Click()
+    for _, label in ipairs(settings) do
+        check(onShow(label), label .. ": on the Status page")
+    end
+    local tickBox
+    for index = 1, #Mock.frames do
+        local object = Mock.frames[index]
+        if object.kind == "Button" and rawget(object, "label") == "Soul Shards" and object:IsVisible() then
+            tickBox = object
+        end
+    end
+    check(tickBox, "beside the Soul Shard tracker's own tick box")
+
+    -- They work as before from there.
+    find("Delete Soul Shards over a limit"):Click()
+    equal(ns.cfg.deleteExtraShards, true, "switched on from the Status page")
+
+    -- With the limit off, /fw shards points there.
+    ns.cfg.deleteExtraShards = false
+    local before = #Mock.chat
+    SlashCmdList.FELWATCH("shards")
+    local text = table.concat(Mock.chat, "\n", before + 1)
+    check(text:find("Status, Soul Shards", 1, true), "/fw shards says where to switch it on: " .. text)
+end)
+
+test("Soul Shard limit: each click deletes one over the limit, ordinary bags before the soul bag", function()
+    -- One shard in the backpack, 20 in a soul bag in bag slot 1, and two
+    -- in an ordinary bag after it.
+    local ns, world = boot({ setup = function(w)
+        shardBags(w, 1, 20, { 9421, 16896 })
+        w.bags[2] = { { id = SOUL_SHARD }, { id = SOUL_SHARD } }
+    end })
+    equal(state(ns, "shards").count, 23, "shards in every bag are counted, the soul bag's too")
+    keepShards(ns, 20)
+
+    Mock.Click()
+    equal(#Mock.deleted, 1, "one shard per click")
+    Mock.Click()
+    equal(#Mock.deleted, 1, "the next click waits for the bags to catch up")
+    settle()
+    Mock.Click()
+    settle()
+    Mock.Click()
+    settle()
+    equal(#Mock.deleted, 3, "three over the limit, three deleted")
+    equal(shardsIn(world, 0) + shardsIn(world, 2), 0, "the ordinary bags' shards went first")
+    equal(shardsIn(world, 1), 20, "the soul bag kept all of its own")
+    Mock.Click()
+    settle()
+    equal(#Mock.deleted, 3, "nothing more once at the limit")
+    equal(state(ns, "shards").count, 20, "the counter follows")
+    equal(world.bags[0][1].id, 9421, "the other items stay")
+    equal(world.bags[0][2].id, 16896, "all of them")
+
+    -- Over the limit with only the soul bag left: its last shards go.
+    ns.cfg.keepShards = 18
+    Mock.Click()
+    settle()
+    Mock.Click()
+    settle()
+    equal(shardsIn(world, 1), 18, "from the soul bag")
+    check(world.bags[1][18] ~= nil and world.bags[1][19] == nil, "its last slots first")
+
+    for _, id in ipairs(Mock.deleted) do
+        equal(id, SOUL_SHARD, "only Soul Shards deleted")
+    end
+    equal(#Mock.blocked, 0, "never more than the game allows")
+    equal(said("deleted a Soul Shard over your limit of 20"), 1, "said once, not on every click")
+    check(world.held == nil, "the cursor is left empty")
+end)
+
+test("Soul Shard limit: waits for the end of combat, and leaves the cursor alone", function()
+    local ns, world = boot({ setup = function(w) shardBags(w, 6) end })
+    keepShards(ns, 5)
+    Mock.SetCombat(true, true)
+    settle()
+    Mock.Click()
+    Mock.PressKey("1")
+    settle()
+    equal(#Mock.deleted, 0, "nothing in combat")
+    equal(Mock.keysToGame[1], "1", "the key still casts")
+    Mock.SetCombat(false, false)
+    settle()
+
+    -- The player is dragging an item of their own.
+    C_Container.PickupContainerItem(0, 1)
+    Mock.Click()
+    settle()
+    equal(#Mock.deleted, 0, "a drag is left alone")
+    check(world.held and world.held.bag == 0 and world.held.slot == 1, "still on the cursor")
+    ClearCursor()
+
+    Mock.Click()
+    settle()
+    equal(#Mock.deleted, 1, "out of combat with the cursor free")
+    equal(shardsIn(world, 0), 5, "down to the limit")
+end)
+
+test("Soul Shard limit: a stack gives up one shard, and nothing else is ever deleted", function()
+    local ns, world = boot({ setup = function(w) w.bags[0] = { { id = SOUL_SHARD, count = 5 }, { id = 9421 } } end })
+    keepShards(ns, 3)
+    Mock.Click()
+    equal(world.bags[0][1].count, 4, "one split off the stack")
+    settle()
+
+    -- Whatever lands on the cursor is checked before anything is deleted.
+    world.wrongPickup = 9421
+    Mock.Click()
+    settle()
+    equal(#Mock.deleted, 1, "an item that is not a Soul Shard is not deleted")
+    check(world.held == nil and not world.bags[0][1].locked, "it went back")
+    equal(world.bags[0][1].count, 4, "the stack is as it was")
+end)
+
+test("Soul Shard limit: if the game turns down key presses, the key binding and /fw shards still work", function()
+    local saved = { setupDone = true }
+    local function setup(w)
+        shardBags(w, 9)
+        w.inputCounts = false
+    end
+    local ns, world = boot({ saved = saved, setup = setup })
+    keepShards(ns, 5)
+    Mock.PressKey("W")
+    settle()
+    equal(#Mock.deleted, 0, "turned down")
+    equal(#Mock.blocked, 1, "asked once")
+    check(world.held == nil, "the shard is not left on the cursor")
+    equal(shardsIn(world, 0), 9, "it is back in its slot")
+    equal(said("would not let Felwatch delete a Soul Shard on a key press or click"), 1,
+        "and the player is told what to do")
+    Mock.PressKey("W")
+    Mock.Click()
+    settle()
+    equal(#Mock.blocked, 1, "key presses and clicks stop asking")
+
+    -- The key binding, as the game runs it from Bindings.xml.
+    local body, header = bindingBody("FELWATCH_DELETE_SHARD")
+    equal(rawget(_G, "BINDING_HEADER_" .. header), "Felwatch", "the binding's header is named")
+    check(rawget(_G, "BINDING_NAME_FELWATCH_DELETE_SHARD"), "the binding is named")
+    Mock.PressBinding(body)
+    settle()
+    equal(#Mock.deleted, 1, "a key press deletes one")
+    Mock.Hardware(SlashCmdList.FELWATCH, "shards")
+    settle()
+    equal(#Mock.deleted, 2, "so does /fw shards")
+    equal(said("deleted a Soul Shard; 2 more over your limit of 5."), 1, "and says how many are left")
+    check(ns.Shards.Diagnostics():find("turned one down", 1, true), "/fw debug says why clicks are off")
+
+    -- After a reload on the same client build, they are not tried again...
+    ns, world = boot({ saved = saved, setup = setup })
+    equal(ns.cfg.deleteExtraShards, true, "the limit is saved")
+    Mock.PressKey("W")
+    Mock.Click()
+    settle()
+    equal(#Mock.blocked, 0, "not asked on this build")
+    -- ...until the limit is switched on again.
+    world.inputCounts = true
+    SlashCmdList.FELWATCH("")
+    local toggle
+    for index = 1, #Mock.frames do
+        local object = Mock.frames[index]
+        if object.kind == "Button" and rawget(object, "label") == "Delete Soul Shards over a limit" then
+            toggle = object
+        end
+    end
+    check(toggle, "the toggle is in the options")
+    toggle:Click()
+    equal(ns.cfg.deleteExtraShards, false, "switched off")
+    toggle:Click()
+    equal(ns.cfg.deleteExtraShards, true, "and on")
+    Mock.PressKey("W")
+    settle()
+    equal(#Mock.deleted, 1, "key presses try again")
+    equal(#Mock.swallowed, 0, "every key reached the game")
+end)
+
+test("Soul Shard limit: every key press deletes one, and every key still reaches the game", function()
+    local ns, world = boot({ setup = function(w) shardBags(w, 4, 20) end })
+    check(keyListener() == nil, "the keyboard is left alone while the limit is off")
+    Mock.PressKey("W")
+    equal(#Mock.deleted, 0, "nothing deleted while off")
+
+    keepShards(ns, 20)
+    check(keyListener() ~= nil, "key presses are seen once it is on")
+    for _, key in ipairs({ "W", "A", "1", "2", "SPACE", "S" }) do
+        Mock.PressKey(key)
+        settle()
+    end
+    equal(#Mock.deleted, 4, "one per key press, down to the limit")
+    equal(shardsIn(world, 0), 0, "from the backpack")
+    equal(shardsIn(world, 1), 20, "the soul bag's are kept")
+    equal(table.concat(Mock.keysToGame, " "), "W W A 1 2 SPACE S", "every key went on to the game")
+    equal(#Mock.swallowed, 0, "none was kept from it")
+
+    -- More shards over the limit than the backpack holds: the soul bag
+    -- gives up its own too.
+    ns.cfg.keepShards = 18
+    Mock.PressKey("W")
+    settle()
+    Mock.PressKey("W")
+    settle()
+    equal(shardsIn(world, 1), 18, "the soul bag down to the limit")
+
+    -- Switched off, the keyboard is let go.
+    ns.cfg.deleteExtraShards = false
+    ns:Fire("SETTINGS_CHANGED")
+    check(keyListener() == nil, "the keyboard is let go")
+    Mock.PressKey("W")
+    equal(Mock.keysToGame[#Mock.keysToGame], "W", "keys still reach the game")
+    check(ns.Shards.Diagnostics():find("off", 1, true), "/fw debug says it is off")
+end)
+
+test("Soul Shard limit: the keyboard is only taken out of combat, and only if keys will go on", function()
+    local ns, world = boot({ setup = function(w) shardBags(w, 7) end })
+    -- Switched on in the middle of a fight.
+    Mock.SetCombat(true, true)
+    keepShards(ns, 5)
+    check(keyListener() == nil, "not in combat")
+    equal(#Mock.blocked, 0, "and the game is not asked to")
+    check(ns.Shards.Diagnostics():find("from the end of combat", 1, true), "/fw debug says when")
+    Mock.PressKey("1")
+    equal(#Mock.deleted, 0, "nothing deleted")
+    Mock.SetCombat(false, false)
+    check(keyListener() ~= nil, "taken once the fight is over")
+    Mock.PressKey("W")
+    settle()
+    equal(#Mock.deleted, 1, "and the next key press deletes")
+
+    -- Logging in with the limit on while in combat waits as well.
+    local saved = Mock.savedVariables
+    ns, world = boot({ saved = saved, setup = function(w)
+        shardBags(w, 7)
+        w.combat = true
+    end })
+    check(keyListener() == nil, "a login in combat waits")
+    Mock.SetCombat(false, false)
+    check(keyListener() ~= nil, "until the fight is over")
+
+    -- A client that will not let a frame pass keys on: the keyboard is never
+    -- taken, the game is asked once, and world clicks still delete.
+    ns, world = boot({ saved = saved, setup = function(w)
+        shardBags(w, 7)
+        w.propagateRefused = true
+    end })
+    check(keyListener() == nil, "never taken when keys might not go on")
+    Mock.PressKey("W")
+    equal(Mock.keysToGame[1], "W", "the key reached the game")
+    equal(#Mock.deleted, 0, "nothing deleted by it")
+    ns:Fire("SETTINGS_CHANGED")
+    Mock.SetCombat(true, true)
+    Mock.SetCombat(false, false)
+    equal(#Mock.blocked, 1, "asked once a session")
+    check(ns.Shards.Diagnostics():find("clicks only", 1, true), "/fw debug says why")
+    Mock.Click()
+    settle()
+    equal(#Mock.deleted, 1, "a click on the world still deletes")
+    equal(#Mock.swallowed, 0, "no key was ever kept from the game")
+end)
+
+test("Soul Shard limit: the options set it, and /fw shards explains itself", function()
+    local ns = boot()
+    Mock.Hardware(SlashCmdList.FELWATCH, "shards")
+    equal(said("Deleting the ones over a limit is off"), 1, "says the limit is off")
+    equal(#Mock.deleted, 0, "and deletes nothing")
+
+    SlashCmdList.FELWATCH("")
+    local slider
+    for _, text in ipairs(Mock.fontStrings) do
+        if text.text == "Most Soul Shards to keep" then
+            slider = text.parent.slider
+        end
+    end
+    check(slider, "the limit has a slider")
+    slider:SetValue(12)
+    equal(ns.cfg.keepShards, 12, "the slider sets the limit")
+    slider:SetValue(0)
+    equal(ns.cfg.keepShards, 1, "a limit of at least one")
+    ns.cfg.keepShards = 10
+    ns.cfg.deleteExtraShards = true
+    Mock.Hardware(SlashCmdList.FELWATCH, "shards")
+    equal(said("you have 4 Soul Shards, within your limit of 10."), 1, "under the limit")
+    equal(#Mock.deleted, 0, "nothing deleted")
+end)
+
 test("Healthstone and Soulstone reminders follow the bags", function()
     local ns = boot()
     settle()
@@ -943,7 +1344,7 @@ test("every style draws every state in every group", function()
     Mock.Advance(2)
 end)
 
-test("on screen a tracker is plain until it wants attention", function()
+test("on screen a tracker is plain until it wants attention, and its colour goes behind the icon", function()
     local ns = boot()
     settle()
     local widget = ns.UI.groups.reminders.widgets.armor
@@ -952,24 +1353,38 @@ test("on screen a tracker is plain until it wants attention", function()
         local r, g, b = ns.StatusColor(status)
         check(color and color[1] == r and color[2] == g and color[3] == b, what)
     end
+    local function plainIcon(w, what)
+        local c = w.icon.color
+        check(c[1] == 1 and c[2] == 1 and c[3] == 1 and not w.icon:IsDesaturated(), what)
+    end
+    -- The colour band sits behind the black plate and reaches past it on
+    -- every side, so none of it is drawn over the icon.
+    local function behind(w, what)
+        check(w.back:IsShown() and w.backLine:IsShown(), what)
+        check(w.back.subLevel < w.plate.subLevel and w.backLine.subLevel < w.back.subLevel,
+            what .. ": drawn under the plate")
+        local p = w.back.points
+        check(p[1].relativeTo == w.body and p[1].x < 0 and p[1].y > 0 and p[2].x > 0 and p[2].y < 0,
+            what .. ": reaching past the icon")
+    end
 
-    -- Missing: a coloured edge, and the icon washed red but not greyed.
-    check(widget.edge:IsShown() and not widget.ring:IsShown(), "a missing square tracker has a coloured edge")
-    coloured(widget.edge.color, "missing", "the edge is the colour of missing")
-    local wash = widget.icon.color
-    check(wash[1] > wash[2] and wash[1] > wash[3], "its icon is washed red")
-    check(not widget.icon:IsDesaturated(), "but not greyed")
+    -- Missing: the colour behind the icon, and the icon in its own colours.
+    behind(widget, "a missing square tracker has its colour behind it")
+    check(not widget.ring:IsShown(), "and no ring")
+    coloured(widget.back.color, "missing", "the colour of missing")
+    equal(widget.backLine.color[1] + widget.backLine.color[2] + widget.backLine.color[3], 0, "in a black outline")
+    plainIcon(widget, "the icon is not washed or greyed")
     equal(widget.plate.color[1] + widget.plate.color[2] + widget.plate.color[3], 0, "the edge of the icon is black")
     equal(widget.center.font, ns.Media.font, "the time is in the game's font")
 
-    -- Running out: the edge and the time take that colour, the icon is itself.
+    -- Running out: the colour behind and the time take that colour.
     Mock.AddAura("player", IDS.demonArmor, { duration = 60 })
     settle()
     equal(state(ns, "armor").status, "expiring", "armor running out")
-    check(widget.edge:IsShown(), "a tracker running out has a coloured edge")
-    coloured(widget.edge.color, "expiring", "the edge is the colour of running out")
+    behind(widget, "a tracker running out has its colour behind it")
+    coloured(widget.back.color, "expiring", "the colour of running out")
     coloured(widget.center.textColor, "expiring", "and so is the time")
-    equal(widget.icon.color[2], 1, "the icon is no longer washed")
+    plainIcon(widget, "the icon keeps its own colours")
 
     -- All is well: no colour at all.
     ns.cfg.groups.target.style = "icons"
@@ -979,8 +1394,8 @@ test("on screen a tracker is plain until it wants attention", function()
     settle()
     local corruption = ns.UI.groups.target.widgets.corruption
     equal(state(ns, "corruption").status, "active", "corruption ticking")
-    check(not corruption.edge:IsShown() and not corruption.ring:IsShown(), "a tracker that is fine has no colour round it")
-    equal(corruption.icon.color[2], 1, "nor on its icon")
+    check(not corruption.back:IsShown() and not corruption.ring:IsShown(), "a tracker that is fine has no colour round it")
+    plainIcon(corruption, "nor on its icon")
     equal(corruption.center.textColor[1], ns.Theme().text[1], "and its time is plain")
 
     -- A proc is an alert in itself, in the theme's colour.
@@ -989,16 +1404,34 @@ test("on screen a tracker is plain until it wants attention", function()
     Mock.AddAura("player", IDS.shadowTrance, { duration = 10 })
     settle()
     local proc = ns.UI.groups.procs.widgets.shadowTrance
-    check(onScreen(ns, "shadowTrance") and proc.edge:IsShown(), "a proc has a coloured edge")
-    coloured(proc.edge.color, "active", "in the theme's colour")
+    check(onScreen(ns, "shadowTrance"), "proc shown")
+    behind(proc, "a proc has its colour behind it")
+    coloured(proc.back.color, "active", "in the theme's colour")
+    plainIcon(proc, "and its icon in its own colours")
 
-    -- A round tracker has a ring instead, always in the status colour.
+    -- A round tracker has a ring instead, always in the status colour. The
+    -- ring is sized so its band starts at the icon's edge.
     ns.cfg.groups.procs.style, ns.cfg.groups.target.style = "orbs", "orbs"
     ns:Fire("SETTINGS_CHANGED")
     settle()
-    check(proc.ring:IsShown() and not proc.edge:IsShown(), "a round proc has a ring and no edge")
-    check(corruption.ring:IsShown() and not corruption.edge:IsShown(), "so has a round tracker that is fine")
+    check(proc.ring:IsShown() and not proc.back:IsShown(), "a round proc has a ring and nothing behind")
+    check(corruption.ring:IsShown() and not corruption.back:IsShown(), "so has a round tracker that is fine")
     coloured(corruption.ring.color, "active", "its ring is in the theme's colour")
+    local size = ns.cfg.groups.procs.size
+    local iconWidth = size + proc.icon.points[2].x - proc.icon.points[1].x
+    local ringStarts = proc.ring.width * 26.6 / 64
+    check(math.abs(ringStarts - iconWidth / 2) < 0.01,
+        ("the ring starts at the icon's edge (%.2f, %.2f)"):format(ringStarts, iconWidth / 2))
+
+    -- On a bar or a line the bar or the words carry the colour.
+    ns.cfg.groups.reminders.style = "bars"
+    ns:Fire("SETTINGS_CHANGED")
+    Mock.RemoveAura("player", "Demon Armor")
+    settle()
+    equal(state(ns, "armor").status, "missing", "armor gone")
+    check(not widget.back:IsShown(), "nothing behind the small icon of a bar")
+    plainIcon(widget, "and the icon in its own colours")
+    coloured(widget.bar.color, "missing", "the bar takes the colour")
 end)
 
 test("text style: the icons can be left out and a tracker given your own words", function()
@@ -1439,7 +1872,7 @@ test("options window opens on an overview of the frames", function()
     check(showing("Overview"), "opens on the overview")
     check(showing("4"), "Soul Shards counted")
     check(showing("16 / 16"), "every tracker counted as on")
-    check(showing("4 / 4"), "every frame counted as on")
+    check(showing("5 / 5"), "every frame counted as on")
     check(showing("Default"), "active profile named")
     check(showing("Icons, always shown, 6 of 6 on"), "reminders summed up")
     check(showing("Bars, always shown, 5 of 5 on"), "target summed up")
@@ -1449,7 +1882,7 @@ test("options window opens on an overview of the frames", function()
     ns.cfg.groups.target.enabled = false
     ns.cfg.groups.procs.show = "combat"
     ns:Fire("SETTINGS_CHANGED")
-    check(showing("15 / 16") and showing("3 / 4"), "figures follow the settings")
+    check(showing("15 / 16") and showing("4 / 5"), "figures follow the settings")
     check(showing("Icons, always shown, 5 of 6 on"), "a tracker switched off is counted out")
     check(showing("Switched off"), "a frame switched off says so")
     check(showing("Orbs, in combat, 4 of 4 on"), "when a frame shows is named")
@@ -1704,6 +2137,497 @@ test("settings survive a reload and old profiles gain new keys", function()
     equal(ns.cfg.trackers.armor, true, "missing table filled in")
 end)
 
+---------------------------------------------------------------------------
+-- The channel bar
+---------------------------------------------------------------------------
+local function near(actual, expected, message)
+    if type(actual) ~= "number" or math.abs(actual - expected) > 0.001 then
+        error(("%s: expected %s, got %s"):format(message or "value", tostring(expected), tostring(actual)), 2)
+    end
+end
+
+-- The pieces of one kind the bar is drawing now.
+local function drawnOnBar(ns, kind)
+    local list = {}
+    for _, texture in ipairs(ns.ChannelBar.parts.pools[kind].items) do
+        if texture:IsShown() then
+            list[#list + 1] = texture
+        end
+    end
+    return list
+end
+
+test("channel bar: Drain Life drains, with its ticks and a blue lane right after each tick", function()
+    local ns = boot()
+    local bar, parts = ns.ChannelBar, ns.ChannelBar.parts
+    check(not bar.anchor:IsVisible(), "nothing while you are not channelling")
+
+    local start = Mock.time
+    Mock.Channel(IDS.drainLife, 5)
+    local c = ns.Channel.current
+    check(c and c.key == "drainLife", "Drain Life is followed")
+    check(bar.anchor:IsVisible() and bar.Shown() == c, "the bar shows it")
+    equal(parts.nameText.text, "Drain Life", "named")
+    equal(parts.icon.texture, 136000 + IDS.drainLife % 1000, "with its icon")
+
+    -- A tick a second; the fifth lands as it ends.
+    equal(#c.ticks, 4, "four ticks inside the channel")
+    for k = 1, 4 do
+        near(c.ticks[k], start + k, "tick " .. k)
+    end
+    equal(#drawnOnBar(ns, "tick"), 4, "each drawn")
+    near(c.gcdEnd, start + 1.5, "the global from starting it, read from the game")
+
+    -- Blue opens at each tick once the global is over, and fades out
+    -- towards the next. The one already under way when the global ends
+    -- starts at half strength.
+    equal(#c.windows, 4, "four windows")
+    near(c.windows[1].from, start + 1.5, "the first opens as the global ends")
+    near(c.windows[1].to, start + 2, "and closes on the next tick")
+    near(c.windows[1].strength, 0.5, "half way to that tick already")
+    for k = 2, 4 do
+        near(c.windows[k].from, start + k, "window " .. k .. " opens on a tick")
+        near(c.windows[k].to, start + k + 1, "and runs to the next")
+        equal(c.windows[k].strength, 1, "at full strength")
+    end
+    local lanes = drawnOnBar(ns, "lane")
+    equal(#lanes, 4, "each drawn in blue")
+    check(lanes[2].gradient ~= nil, "fading")
+    local barHeight = ns.cfg.channel.height
+    check(lanes[2].points[1].point == "BOTTOMLEFT" and lanes[2].points[1].y == 0, "along the bottom of the bar")
+    check(lanes[2].height < barHeight / 2, "as a thin lane, not over the whole bar")
+
+    -- Draining like the game's own bar: the end is at the left, so the
+    -- first tick is four fifths along.
+    equal(ns.cfg.channel.direction, "drain", "drains to begin with")
+    local trackWidth = ns.cfg.channel.width - ns.cfg.channel.height - 3
+    local tick1 = drawnOnBar(ns, "tick")[1]
+    near(tick1.points[1].x + 0.5, trackWidth * 4 / 5, "the first tick four fifths along")
+    equal(parts.fill.value, 5, "full as it starts")
+
+    -- While the global runs nothing is open; after a tick a window is, and
+    -- a blue frame lights up round the bar. The fill keeps the theme's
+    -- colour, so the lane still shows on it.
+    local fillColor = parts.fill.color
+    Mock.Advance(1.2)
+    check(ns.Channel.WindowAt(c, Mock.time) == nil, "nothing open during the global")
+    equal(#parts.frame, 4, "a frame of four sides")
+    check(not parts.frame[1]:IsShown(), "no frame yet")
+    Mock.Advance(0.9)
+    check(ns.Channel.WindowAt(c, Mock.time) == c.windows[2], "open just after the second tick")
+    for _, side in ipairs(parts.frame) do
+        check(side:IsShown() and side.color[3] == 1 and side.color[1] < 0.5, "the frame lights up in blue")
+    end
+    check(parts.fill.color == fillColor, "the fill keeps its colour")
+    check(not lanes[1]:IsShown(), "a window that has passed is gone")
+    equal(lanes[2].alpha, 1, "the one you are in is bright")
+    equal(parts.timeText.text, "2.9", "time left")
+    near(parts.fill.value, 2.9, "drained as far")
+
+    Mock.StopChannel()
+    settle()
+    check(ns.Channel.current == nil and not bar.anchor:IsVisible(), "gone when the channel stops")
+end)
+
+test("channel bar: Wrack marks the gaps between your DoTs' bonus ticks", function()
+    local ns = boot()
+    Mock.SetTarget(hostile())
+    local applied = Mock.time
+    Mock.AddAura("target", IDS.corruption, { duration = 18, harmful = true })
+    settle()
+    Mock.Advance(0.6)
+    local start = Mock.time
+    local offset = start - applied
+    Mock.Channel(IDS.wrack, 6)
+    local c = ns.Channel.current
+    check(c and c.key == "wrack" and c.wrack, "Wrack, with a DoT of yours under it")
+    equal(#c.dots, 1, "your Corruption")
+    near(c.dots[1].at, applied, "its ticks count from when it went on")
+
+    -- Corruption ticks every 3 seconds from when it went on; under Wrack
+    -- once more halfway between: 1.5 s after it went on, then every 3.
+    local bonus = {}
+    for _, tick in ipairs(c.bonus) do
+        bonus[#bonus + 1] = tick.t - start
+    end
+    equal(#bonus, 3, "two inside the channel and one just after")
+    near(bonus[1], 1.5 - offset, "the first")
+    near(bonus[2], 4.5 - offset, "the second")
+    near(bonus[3], 7.5 - offset, "the one after the end")
+    local ticks = drawnOnBar(ns, "tick")
+    equal(#ticks, 2, "the two inside are the ticks drawn, in place of Wrack's own five")
+    check(ticks[1].color[1] > 0.8 and ticks[1].color[3] == 1, "in violet")
+
+    -- Blue: from the end of the global to a global before the next bonus
+    -- tick, then from the second bonus tick to a global before the one
+    -- after the end (Wrack has to be going again by then).
+    equal(#c.windows, 2, "two gaps a global fits in")
+    near(c.windows[1].from, start + 1.5, "the first opens as the global ends")
+    near(c.windows[1].to, start + 4.5 - offset - 1.5, "and closes a global before the second bonus tick")
+    near(c.windows[2].from, start + 4.5 - offset, "the second opens on the second bonus tick")
+    near(c.windows[2].to, start + 7.5 - offset - 1.5, "and closes a global before the one after the end")
+    check(not c.windows[2].last, "it is not the open end of the channel")
+    equal(#drawnOnBar(ns, "lane"), 2, "both in blue")
+    Mock.StopChannel()
+
+    -- With none of those DoTs up, Wrack is a plain channel.
+    Mock.SetTarget(hostile("Creature-0-2"))
+    settle()
+    Mock.Channel(IDS.wrack, 6)
+    c = ns.Channel.current
+    check(not c.wrack and #c.bonus == 0, "no bonus ticks")
+    equal(#c.windows, 5, "blue after each of Wrack's own ticks")
+    equal(#drawnOnBar(ns, "tick"), 5, "which are the ticks drawn")
+    Mock.StopChannel()
+end)
+
+test("channel bar: Wrack's gaps with your DoTs close together, running out, and pushed back", function()
+    local ns = boot()
+    local def = ns.Channel.defs.wrack
+    local function build(dots, finish)
+        return ns.Channel.Build({ def = def, start = 0, finish = finish or 6, length = 6, gcdEnd = 1.5, gcd = 1.5,
+            dots = dots })
+    end
+    local corruption = { key = "corruption", every = 3, at = -1, ends = 17 }
+
+    -- Corruption's bonus ticks at 0.5, 3.5 and 6.5; Agony's at 0.6, 2.6, 4.6
+    -- and 6.6. Only one stretch is long enough for a global.
+    local c = build({ corruption, { key = "baneAgony", every = 2, at = -0.4, ends = 23.6 } })
+    equal(#c.windows, 1, "one gap left")
+    near(c.windows[1].from, 4.6, "after Agony's last bonus tick in the channel")
+    near(c.windows[1].to, 5, "until a global before Corruption's next")
+
+    -- A DoT that runs out mid-channel is marked, and its bonus ticks after
+    -- that do not count: after the last one blue runs to the end, fainter.
+    c = build({ { key = "corruption", every = 3, at = -1, ends = 4 } })
+    equal(#c.dotEnds, 1, "marked where it runs out")
+    near(c.dotEnds[1].t, 4, "at 4 s")
+    equal(#c.windows, 2, "two gaps")
+    near(c.windows[2].from, 3.5, "the last opens on its last bonus tick")
+    near(c.windows[2].to, 6, "and runs to the end")
+    check(c.windows[2].last and c.windows[2].flat and c.windows[2].strength < 1, "fainter, without fading")
+
+    -- Pushback: the channel ends at 4.5, too soon for the bonus tick at 6.5
+    -- to matter.
+    c = build({ corruption }, 4.5)
+    equal(#c.ticks, 4, "Wrack's own ticks after the new end are gone")
+    equal(#c.windows, 2, "two gaps")
+    near(c.windows[2].to, 4.5, "the last runs to the new end")
+    check(c.windows[2].last, "as the open end")
+
+    -- A shorter global opens more room.
+    c = ns.Channel.Build({ def = def, start = 0, finish = 6, length = 6, gcdEnd = 1, gcd = 1,
+        dots = { corruption, { key = "baneAgony", every = 2, at = -0.4, ends = 23.6 } } })
+    equal(#c.windows, 3, "three gaps with a one-second global")
+end)
+
+test("channel bar: pushback moves the end, filling or draining", function()
+    local ns = boot()
+    local parts = ns.ChannelBar.parts
+    ns.cfg.channel.direction = "fill"
+    ns:Fire("SETTINGS_CHANGED")
+    local start = Mock.time
+    Mock.Channel(IDS.drainSoul, 15)
+    local c = ns.Channel.current
+    equal(#c.ticks, 4, "every 3 seconds")
+    near(c.ticks[1], start + 3, "the first after 3 seconds")
+    equal(#c.windows, 4, "blue after each tick, none before the first")
+    near(c.windows[1].from, start + 3, "the first on the first tick")
+
+    Mock.Advance(1)
+    Mock.PushChannel(4)
+    near(c.finish, start + 11, "the end came 4 seconds closer")
+    equal(#c.ticks, 3, "a tick fewer")
+    equal(#c.windows, 3, "and a window fewer")
+    local trackWidth = ns.cfg.channel.width - ns.cfg.channel.height - 3
+    check(parts.tail:IsShown(), "filling, the lost end is shaded")
+    near(parts.tail.points[1].x, trackWidth * 11 / 15, "from where it ends now")
+
+    -- Draining, as it does to begin with: the end is at the left, and
+    -- pushback just makes it end sooner.
+    ns.cfg.channel.direction = "drain"
+    ns:Fire("SETTINGS_CHANGED")
+    check(not parts.tail:IsShown(), "draining, nothing is shaded")
+    near(drawnOnBar(ns, "tick")[1].points[1].x + 0.5, trackWidth * 8 / 15, "the first tick 8 s from the new end")
+    Mock.StopChannel()
+end)
+
+test("channel bar: works while the game hides the channel and the global", function()
+    local ns, world = boot()
+    -- Read once while it can be: the global is a little short here.
+    Mock.Channel(IDS.drainLife, 5, 1.3)
+    near(ns.Channel.current.gcd, 1.3, "the global read")
+    Mock.StopChannel()
+
+    world.castsHidden = true
+    Mock.SetCombat(true, true)
+    local start = Mock.time
+    Mock.Channel(IDS.drainLife, 5)
+    local c = ns.Channel.current
+    check(c and c.key == "drainLife", "the channel is still recognised")
+    near(c.start, start, "timed from when it started")
+    near(c.finish, start + 5, "for as long as Drain Life lasts")
+    near(c.gcdEnd, start + 1.3, "the global as last read")
+    check(ns.ChannelBar.anchor:IsVisible(), "shown")
+    local before = #Mock.chat
+    SlashCmdList.FELWATCH("debug")
+    local text = table.concat(Mock.chat, "\n", before + 1)
+    check(text:find("times estimated", 1, true) and text:find("as last read", 1, true), "debug says how it was read")
+    Mock.StopChannel()
+end)
+
+test("channel bar: settings, samples while arranging, and spells left out", function()
+    local ns = boot()
+    local bar = ns.ChannelBar
+
+    -- Opening the options shows a sample: a Wrack with its gaps, then a
+    -- Drain Life, round and round.
+    SlashCmdList.FELWATCH("")
+    settle()
+    local sample = bar.Shown()
+    check(sample and sample.sample and sample.key == "wrack", "a Wrack sample")
+    check(bar.anchor:IsVisible() and bar.parts.handle:IsShown(), "outlined, to be dragged")
+    check(#sample.windows > 0 and #sample.dotEnds == 1, "with blue and a DoT running out")
+    equal(#sample.advice, 2, "and what to cast in its windows")
+    local icons = drawnOnBar(ns, "adviceEdge")
+    equal(#drawnOnBar(ns, "advice"), 2, "drawn over them")
+    -- The bar's label goes under it, where it cannot cover them.
+    local badge = bar.parts.handle.badge.points[1]
+    check(badge.point == "TOP" and badge.relativePoint == "BOTTOM" and badge.y < 0, "the label under the bar")
+    for _, edge in ipairs(icons) do
+        check(edge.points[1].point == "BOTTOM" and edge.points[1].y > 0, "the icons over it")
+    end
+    Mock.Advance(6 + 1)
+    check(bar.Shown().key == "drainLife", "then Drain Life")
+    SlashCmdList.FELWATCH("")
+    settle()
+    check(not bar.anchor:IsVisible(), "gone when the options close")
+
+    -- A channel switched off is left alone.
+    ns.cfg.channel.spells.drainLife = false
+    ns:Fire("SETTINGS_CHANGED")
+    Mock.Channel(IDS.drainLife, 5)
+    check(ns.Channel.current ~= nil and not bar.anchor:IsVisible(), "Drain Life switched off")
+    Mock.StopChannel()
+    ns.cfg.channel.spells.drainLife = true
+
+    -- No blue and no ticks, if that is what you want.
+    ns.cfg.channel.windows, ns.cfg.channel.ticks = false, false
+    ns:Fire("SETTINGS_CHANGED")
+    Mock.Channel(IDS.drainLife, 5)
+    check(bar.anchor:IsVisible(), "shown")
+    equal(#drawnOnBar(ns, "lane") + #drawnOnBar(ns, "tick"), 0, "plain")
+    Mock.StopChannel()
+
+    -- The whole bar switched off.
+    ns.cfg.channel.enabled = false
+    ns:Fire("SETTINGS_CHANGED")
+    Mock.Channel(IDS.drainLife, 5)
+    check(not bar.anchor:IsVisible(), "switched off")
+    Mock.StopChannel()
+
+    -- Dragged and put back.
+    ns.cfg.channel.enabled = true
+    ns.cfg.channel.x, ns.cfg.channel.y = 40, 40
+    ns.ResetPositions()
+    equal(ns.cfg.channel.y, ns.defaults.channel.y, "reset puts it back")
+end)
+
+test("nightfall: the buff, or four other signs while the game hides it", function()
+    local ns, world = boot({ engine = true })
+    local N = ns.Nightfall
+    check(not N.Up(Mock.time, true), "not up to begin with")
+    Mock.AddAura("player", IDS.shadowTrance, { duration = 10 })
+    settle()
+    local up, how, ends = N.Up(Mock.time, true)
+    check(up and how == "the buff", "the buff, while the game shows it")
+    check(ends and ends > Mock.time + 9, "until the buff ends")
+    Mock.RemoveAura("player", "Shadow Trance")
+    settle()
+    check(not N.Up(Mock.time, true), "gone with the buff")
+
+    -- In a fight the game hides your buffs.
+    Mock.SetCombat(true, true)
+    settle()
+    check(not N.Up(Mock.time, true), "nothing says it is up")
+
+    -- 1. Shadow Bolt turns instant.
+    world.castTimes["Shadow Bolt"] = 0
+    up, how = N.Up(Mock.time, true)
+    check(up and how == "instant", "Shadow Bolt instant")
+    world.castTimes["Shadow Bolt"] = 2500
+    check(not N.Up(Mock.time, true), "not once it has its cast time back")
+
+    -- 2. The game's own Shadow Trance timer, which it draws itself.
+    Mock.AddAura("player", IDS.shadowTrance, { duration = 10 })
+    settle()
+    equal(ns.Engine.Showing("shadowTrance"), true, "the game shows its timer")
+    up, how = N.Up(Mock.time, true)
+    check(up and how == "timer", "the game's timer")
+    Mock.RemoveAura("player", "Shadow Trance")
+    settle()
+    check(not N.Up(Mock.time, true), "hidden again")
+
+    -- 3. The game's proc art, for up to the buff's 10 seconds.
+    Mock.Fire("SPELL_ACTIVATION_OVERLAY_SHOW", IDS.shadowTrance)
+    up, how = N.Up(Mock.time, true)
+    check(up and how == "art", "the proc art")
+    Mock.Advance(10.2)
+    check(not N.Up(Mock.time, true), "for 10 seconds at most")
+    Mock.Fire("SPELL_ACTIVATION_OVERLAY_SHOW", IDS.shadowTrance)
+    Mock.Fire("SPELL_ACTIVATION_OVERLAY_HIDE", IDS.shadowTrance)
+    check(not N.Up(Mock.time, true), "or until the art goes")
+
+    -- 4. The glow on Shadow Bolt's button, gone when you cast it.
+    Mock.Fire("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", IDS.shadowBolt)
+    up, how = N.Up(Mock.time, true)
+    check(up and how == "glow", "Shadow Bolt's glow")
+    Mock.Cast(IDS.shadowBolt)
+    check(not N.Up(Mock.time, true), "used up by casting Shadow Bolt")
+
+    local line = N.Diagnostics()
+    check(line:find("not up", 1, true) and line:find("instant", 1, true) and line:find("glow", 1, true),
+        "/fw debug says which signs have been seen: " .. line)
+end)
+
+test("nightfall: an instant Shadow Bolt counts only once it has been seen with a cast time", function()
+    local ns, world = boot({ setup = function(w) w.castTimes["Shadow Bolt"] = 0 end })
+    local N = ns.Nightfall
+    Mock.SetCombat(true, true)
+    settle()
+    check(not N.Up(Mock.time, true), "0 from the start is not trusted")
+    world.castTimes["Shadow Bolt"] = 2500
+    N.Up(Mock.time, true)
+    world.castTimes["Shadow Bolt"] = 0
+    check(N.Up(Mock.time, true), "trusted once it has read above 0")
+    world.castTimesHidden = true
+    check(not N.Up(Mock.time, true), "nothing to go on when the game hides cast times")
+    check(N.Diagnostics():find("hidden by the game", 1, true), "and /fw debug says so")
+end)
+
+test("channel bar: Wrack says what to cast in each window", function()
+    -- Corruption is the only one of Wrack's DoTs this Warlock knows, to
+    -- begin with.
+    local ns, world = boot({ unlearned = { "siphonLife", "baneAgony" } })
+    local n = 0
+    -- A Wrack on a new enemy, 1 second after `setup` puts DoTs on it.
+    local function wrack(setup, lead)
+        n = n + 1
+        Mock.SetTarget(hostile("Creature-0-" .. n))
+        setup()
+        Mock.Advance(lead or 1)
+        Mock.Channel(IDS.wrack, 6)
+        return ns.Channel.current, Mock.time
+    end
+    local function corruption(duration)
+        return function()
+            Mock.AddAura("target", IDS.corruption, { duration = duration or 18, harmful = true })
+        end
+    end
+    local function icons()
+        local list = {}
+        for _, texture in ipairs(drawnOnBar(ns, "advice")) do
+            list[#list + 1] = texture:GetTexture()
+        end
+        return list
+    end
+
+    -- Corruption ticks 1 s after it went on and every 3 s; under Wrack once
+    -- more halfway between. Blue from 1.5 to 2 s and from 3.5 to 5 s.
+    local c, start = wrack(corruption())
+    equal(#c.windows, 2, "two windows")
+    equal(#c.advice, 0, "nothing to cast: stay in Wrack")
+    equal(#icons(), 0, "no icons")
+    Mock.StopChannel()
+
+    -- Nightfall up, and Corruption running out at 4.5 s: Shadow Bolt in the
+    -- first window, Corruption in the last that opens before it runs out.
+    Mock.AddAura("player", IDS.shadowTrance, { duration = 10 })
+    c, start = wrack(corruption(5.5))
+    equal(#c.advice, 2, "two things to cast")
+    check(c.advice[1].key == "shadowBolt" and c.advice[1].why == "Nightfall"
+        and c.advice[1].window == c.windows[1], "Shadow Bolt first")
+    check(c.advice[2].key == "corruption" and c.advice[2].why == "runs out"
+        and c.advice[2].window == c.windows[2], "then Corruption, before it runs out")
+    local drawn = icons()
+    equal(#drawn, 2, "two icons")
+    equal(drawn[1], ns.Spells.shadowBolt.icon, "Shadow Bolt's")
+    equal(drawn[2], ns.Spells.corruption.icon, "Corruption's")
+    local edges = drawnOnBar(ns, "adviceEdge")
+    check(edges[1].color[1] > 0.9 and edges[1].color[3] < 0.5, "Nightfall's in gold")
+    local trackWidth = ns.cfg.channel.width - ns.cfg.channel.height - 3
+    near(edges[1].points[1].x, trackWidth * 4.5 / 6, "over where the first window opens, draining")
+    check(edges[1].points[1].y > 0, "above the bar")
+    equal(edges[1].alpha, 1, "the next one bright")
+    check(edges[2].alpha < 1, "the later one dimmer")
+    Mock.Advance(2.2)
+    equal(#icons(), 1, "gone once its window has passed")
+    Mock.StopChannel()
+    Mock.RemoveAura("player", "Shadow Trance")
+
+    -- A bonus tick due 0.3 s after the end: cast Wrack again a moment early.
+    c, start = wrack(corruption(), 1.2)
+    check(c.recast and math.abs(c.recast.before - (start + 6.3)) < 0.001, "Wrack again before the end")
+    equal(icons()[1], ns.Spells.wrack.icon, "Wrack's icon over the end")
+    Mock.StopChannel()
+
+    -- Nightfall coming up part of the way through, while the game hides
+    -- your buffs: Shadow Bolt turns instant.
+    Mock.SetTarget(hostile("Creature-0-99"))
+    Mock.AddAura("target", IDS.corruption, { duration = 18, harmful = true })
+    Mock.Advance(1)
+    Mock.SetCombat(true, true)
+    Mock.Channel(IDS.wrack, 6)
+    c = ns.Channel.current
+    equal(#c.advice, 0, "nothing at first")
+    world.castTimes["Shadow Bolt"] = 0
+    Mock.Advance(0.3)
+    check(#c.advice == 1 and c.advice[1].key == "shadowBolt", "Shadow Bolt once it turns instant")
+    equal(icons()[1], ns.Spells.shadowBolt.icon, "and drawn")
+    check(ns.Channel.Diagnostics():find("what to cast: Shadow Bolt", 1, true), "/fw debug says it")
+    Mock.StopChannel()
+    world.castTimes["Shadow Bolt"] = 2500
+    Mock.SetCombat(false, false)
+
+    -- Switched off.
+    ns.cfg.channel.advice = false
+    ns:Fire("SETTINGS_CHANGED")
+    Mock.AddAura("player", IDS.shadowTrance, { duration = 10 })
+    wrack(corruption())
+    equal(#icons(), 0, "no icons with it off")
+    Mock.StopChannel()
+end)
+
+test("channel bar: Wrack says which of your DoTs is missing, leaving Agony out under another Bane", function()
+    local ns = boot()
+    Mock.SetTarget(hostile())
+    Mock.AddAura("target", IDS.corruption, { duration = 18, harmful = true })
+    Mock.Advance(1)
+    Mock.Channel(IDS.wrack, 6)
+    local c = ns.Channel.current
+    equal(#c.advice, 2, "both windows used")
+    check(c.advice[1].key == "baneAgony" and c.advice[1].why == "missing", "Bane of Agony first")
+    check(c.advice[2].key == "siphonLife" and c.advice[2].why == "missing", "then Siphon Life")
+    Mock.StopChannel()
+
+    Mock.SetTarget(hostile("Creature-0-2"))
+    Mock.AddAura("target", IDS.corruption, { duration = 18, harmful = true })
+    Mock.AddAura("target", IDS.baneDoom, { duration = 60, harmful = true })
+    Mock.Advance(1)
+    Mock.Channel(IDS.wrack, 6)
+    c = ns.Channel.current
+    equal(#c.advice, 1, "one thing to cast")
+    equal(c.advice[1].key, "siphonLife", "Siphon Life: your Bane of Doom stays")
+    Mock.StopChannel()
+
+    -- Nothing to suggest without an enemy targeted.
+    Mock.SetTarget(nil)
+    Mock.Advance(0.2)
+    Mock.Channel(IDS.wrack, 6)
+    equal(#ns.Channel.current.advice, 0, "no target, no advice")
+    Mock.StopChannel()
+end)
+
 test("debug command reports the state", function()
     local ns = boot()
     Mock.SetCombat(true, true)
@@ -1886,6 +2810,9 @@ test("touches only the globals it is meant to", function()
         local expected = name == "SLASH_FELWATCH1" or name == "SLASH_FELWATCH2" or name == "SlashCmdList"
             or name == "FelwatchDB" or name == "FelwatchOptions" or name == "FelwatchSetup"
             or name == "Felwatch_OnAddonCompartmentClick" or name == "FelwatchMinimapButton"
+            or name == "FelwatchChannelBar"
+            or name == "Felwatch_DeleteExtraShard" or name == "BINDING_HEADER_FELWATCH"
+            or name == "BINDING_NAME_FELWATCH_DELETE_SHARD"
             or name:find("^FelwatchGroup_") ~= nil
         if not expected then
             leaked[#leaked + 1] = name

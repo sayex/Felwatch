@@ -2,7 +2,7 @@
 ## Title: |cff8eff3fFel|r|cffffffffwatch|r
 ## Notes: Warlock upkeep at a glance: missing armor, demons, stones and Soul Shards, curses and DoTs on your target, and proc alerts. Movable, themeable, built for the combat addon restrictions.
 ## Author: sayex
-## Version: 0.5.0
+## Version: 0.6.0
 ## SavedVariables: FelwatchDB
 ## IconTexture: Interface\Icons\INV_Misc_Gem_Amethyst_02
 ## Category: Class
@@ -16,6 +16,9 @@ Core\Database.lua
 Core\Data.lua
 Core\Sense.lua
 Core\Trackers.lua
+Core\Nightfall.lua
+Core\Channel.lua
+Core\Shards.lua
 UI\Theme.lua
 UI\Sounds.lua
 UI\Kit.lua
@@ -23,6 +26,7 @@ UI\Effects.lua
 UI\Widget.lua
 UI\Engine.lua
 UI\Groups.lua
+UI\ChannelBar.lua
 UI\Options.lua
 UI\Setup.lua
 UI\Minimap.lua

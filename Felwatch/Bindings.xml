@@ -1,0 +1,7 @@
+<Bindings>
+	<!-- Deletes one Soul Shard over your limit. The game allows an addon one
+	     deletion per key press, so each press deletes one. -->
+	<Binding name="FELWATCH_DELETE_SHARD" header="FELWATCH" category="ADDONS">
+		Felwatch_DeleteExtraShard()
+	</Binding>
+</Bindings>
