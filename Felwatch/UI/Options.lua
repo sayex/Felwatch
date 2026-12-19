@@ -379,22 +379,6 @@ local function BuildGeneral()
         { "never", "Never" }, { "group", "In a group" }, { "always", "Always" },
     }, function() return cfg().soulstoneApply end, function(value) ns.cfg.soulstoneApply = value end))
 
-    local shards = page:Card("Soul Shards", 2)
-    shards:Add(Kit.Slider(shards, "Warn at this many Soul Shards", 0, 10, 1,
-        function() return cfg().shardWarn end, function(value) ns.cfg.shardWarn = value end), 8)
-    shards:Add(Kit.Toggle(shards, "Delete Soul Shards over a limit", function() return cfg().deleteExtraShards end,
-        function(value)
-            ns.cfg.deleteExtraShards = value
-            if value then
-                ns.Shards.AllowInput()
-            end
-        end, { hint = "In every bag. Shards in a soul bag go last." }))
-    shards:Add(Kit.Slider(shards, "Most Soul Shards to keep", 1, 40, 1,
-        function() return cfg().keepShards end, function(value) ns.cfg.keepShards = value end), 8)
-    shards:Add(Kit.Note(shards, "The game lets an addon delete one item per key press or click, so each one "
-        .. "you make out of combat deletes a shard over the limit. A key of its own is under Key Bindings, "
-        .. "AddOns, and /fw shards does the same."))
-
     page:Layout()
 end
 
@@ -472,6 +456,26 @@ local function BuildGroup(id)
                 function(value) ns.cfg.trackers[trackerId] = value end,
                 { icon = function() return ns.Trackers.IconFor(def) end }))
         end
+    end
+
+    -- Everything to do with Soul Shards is on the Status page, with their
+    -- count. These settings are not the frame's: they work with it off.
+    if id == "status" then
+        local shards = page:Card("Soul Shards", 2)
+        shards:Add(Kit.Slider(shards, "Warn at this many Soul Shards", 0, 10, 1,
+            function() return ns.cfg.shardWarn end, function(value) ns.cfg.shardWarn = value end), 8)
+        shards:Add(Kit.Toggle(shards, "Delete Soul Shards over a limit", function() return ns.cfg.deleteExtraShards end,
+            function(value)
+                ns.cfg.deleteExtraShards = value
+                if value then
+                    ns.Shards.AllowInput()
+                end
+            end, { hint = "In every bag. Shards in a soul bag go last." }))
+        shards:Add(Kit.Slider(shards, "Most Soul Shards to keep", 1, 40, 1,
+            function() return ns.cfg.keepShards end, function(value) ns.cfg.keepShards = value end), 8)
+        shards:Add(Kit.Note(shards, "The game lets an addon delete one item per key press or click, so each one "
+            .. "you make out of combat deletes a shard over the limit. A key of its own is under Key Bindings, "
+            .. "AddOns, and /fw shards does the same. This works with the Status frame switched off too."))
     end
 
     page:Layout()

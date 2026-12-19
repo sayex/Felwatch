@@ -94,7 +94,7 @@ The Wrack timings (the bonus tick halfway between a DoT's usual ticks, its beat 
 
 ## Soul Shard limit
 
-Felwatch can delete the Soul Shards you have over a number you choose. Switch it on under **General → Soul Shards** in the options with **Delete Soul Shards over a limit**, and set **Most Soul Shards to keep** (1 to 40, 20 to begin with).
+Felwatch can delete the Soul Shards you have over a number you choose. Switch it on under **Status → Soul Shards** in the options, next to the Soul Shard count, with **Delete Soul Shards over a limit**, and set **Most Soul Shards to keep** (1 to 40, 20 to begin with).
 
 - It counts the shards in every bag you carry, a soul bag (Soul Pouch, Felcloth Bag, Core Felcloth Bag) included. The bank is left alone.
 - The shards in your ordinary bags go first. If you are still over the limit after that, the soul bag gives up its own. Within a bag, the last slots go first.

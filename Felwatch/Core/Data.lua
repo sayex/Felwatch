@@ -211,7 +211,7 @@ ns.GroupInfo = {
     reminders = { title = "Reminders", hint = "Shown only while something is missing or running out." },
     target = { title = "Target", hint = "Your curses, banes and damage over time on the current enemy." },
     procs = { title = "Procs", hint = "Short alerts for effects you should act on now." },
-    status = { title = "Status", hint = "Your Soul Shards, always in view." },
+    status = { title = "Status", hint = "Your Soul Shards: always in view, and how many to keep." },
 }
 
 ns.ChannelInfo = {

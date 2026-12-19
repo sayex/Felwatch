@@ -864,6 +864,63 @@ test("Soul Shard limit: off to begin with, and then nothing is deleted", functio
     equal(shardsIn(world, 0) + shardsIn(world, 1), 30, "every shard kept")
 end)
 
+test("options window: every Soul Shard setting is on the Status page, beside the count", function()
+    local ns = boot()
+    SlashCmdList.FELWATCH("")
+    local function find(label)
+        local found
+        for index = 1, #Mock.frames do
+            local object = Mock.frames[index]
+            if rawget(object, "label") == label and object:IsVisible() then
+                check(not found, label .. ": one only")
+                found = object
+            end
+        end
+        return found
+    end
+    -- A control's label, or the words of one, on screen.
+    local function onShow(label)
+        if find(label) then
+            return true
+        end
+        for _, text in ipairs(Mock.fontStrings) do
+            if text.text == label and text:IsVisible() then
+                return true
+            end
+        end
+        return false
+    end
+    local settings = { "Warn at this many Soul Shards", "Delete Soul Shards over a limit", "Most Soul Shards to keep" }
+    find("General"):Click()
+    check(onShow("Hide reminders while resting"), "the General page is showing")
+    for _, label in ipairs(settings) do
+        check(not onShow(label), label .. ": not on the General page")
+    end
+    find("Status"):Click()
+    for _, label in ipairs(settings) do
+        check(onShow(label), label .. ": on the Status page")
+    end
+    local tickBox
+    for index = 1, #Mock.frames do
+        local object = Mock.frames[index]
+        if object.kind == "Button" and rawget(object, "label") == "Soul Shards" and object:IsVisible() then
+            tickBox = object
+        end
+    end
+    check(tickBox, "beside the Soul Shard tracker's own tick box")
+
+    -- They work as before from there.
+    find("Delete Soul Shards over a limit"):Click()
+    equal(ns.cfg.deleteExtraShards, true, "switched on from the Status page")
+
+    -- With the limit off, /fw shards points there.
+    ns.cfg.deleteExtraShards = false
+    local before = #Mock.chat
+    SlashCmdList.FELWATCH("shards")
+    local text = table.concat(Mock.chat, "\n", before + 1)
+    check(text:find("Status, Soul Shards", 1, true), "/fw shards says where to switch it on: " .. text)
+end)
+
 test("Soul Shard limit: each click deletes one over the limit, ordinary bags before the soul bag", function()
     -- One shard in the backpack, 20 in a soul bag in bag slot 1, and two
     -- in an ordinary bag after it.
@@ -1004,7 +1061,7 @@ test("Soul Shard limit: if the game turns down key presses, the key binding and 
             toggle = object
         end
     end
-    check(toggle, "the toggle is on the General page")
+    check(toggle, "the toggle is in the options")
     toggle:Click()
     equal(ns.cfg.deleteExtraShards, false, "switched off")
     toggle:Click()

@@ -291,7 +291,7 @@ function Shards.DeleteByHand()
     elseif result == "off" then
         local _, count = Shards.Scan()
         ns.Print("you have %d Soul Shards. Deleting the ones over a limit is off: switch it on in "
-            .. "|cffffffff/fw|r, General, Soul Shards.", count)
+            .. "|cffffffff/fw|r, Status, Soul Shards.", count)
     elseif result == "under" then
         ns.Print("you have %d Soul Shards, within your limit of %d.", total, limit)
     elseif result == "busy" then
