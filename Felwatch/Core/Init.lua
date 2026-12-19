@@ -3,7 +3,7 @@ local ADDON, ns = ...
 
 ns.name = ADDON
 ns.title = "Felwatch"
-ns.version = "0.5.0"
+ns.version = "0.6.0"
 ns.ready = false
 
 ---------------------------------------------------------------------------
