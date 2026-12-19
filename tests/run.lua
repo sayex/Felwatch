@@ -1969,6 +1969,8 @@ test("channel bar: settings, samples while arranging, and spells left out", func
     check(sample and sample.sample and sample.key == "wrack", "a Wrack sample")
     check(bar.anchor:IsVisible() and bar.parts.handle:IsShown(), "outlined, to be dragged")
     check(#sample.windows > 0 and #sample.dotEnds == 1, "with blue and a DoT running out")
+    equal(#sample.advice, 2, "and what to cast in its windows")
+    equal(#drawnOnBar(ns, "advice"), 2, "drawn over them")
     Mock.Advance(6 + 1)
     check(bar.Shown().key == "drainLife", "then Drain Life")
     SlashCmdList.FELWATCH("")
@@ -2004,6 +2006,201 @@ test("channel bar: settings, samples while arranging, and spells left out", func
     ns.cfg.channel.x, ns.cfg.channel.y = 40, 40
     ns.ResetPositions()
     equal(ns.cfg.channel.y, ns.defaults.channel.y, "reset puts it back")
+end)
+
+test("nightfall: the buff, or four other signs while the game hides it", function()
+    local ns, world = boot({ engine = true })
+    local N = ns.Nightfall
+    check(not N.Up(Mock.time, true), "not up to begin with")
+    Mock.AddAura("player", IDS.shadowTrance, { duration = 10 })
+    settle()
+    local up, how, ends = N.Up(Mock.time, true)
+    check(up and how == "the buff", "the buff, while the game shows it")
+    check(ends and ends > Mock.time + 9, "until the buff ends")
+    Mock.RemoveAura("player", "Shadow Trance")
+    settle()
+    check(not N.Up(Mock.time, true), "gone with the buff")
+
+    -- In a fight the game hides your buffs.
+    Mock.SetCombat(true, true)
+    settle()
+    check(not N.Up(Mock.time, true), "nothing says it is up")
+
+    -- 1. Shadow Bolt turns instant.
+    world.castTimes["Shadow Bolt"] = 0
+    up, how = N.Up(Mock.time, true)
+    check(up and how == "instant", "Shadow Bolt instant")
+    world.castTimes["Shadow Bolt"] = 2500
+    check(not N.Up(Mock.time, true), "not once it has its cast time back")
+
+    -- 2. The game's own Shadow Trance timer, which it draws itself.
+    Mock.AddAura("player", IDS.shadowTrance, { duration = 10 })
+    settle()
+    equal(ns.Engine.Showing("shadowTrance"), true, "the game shows its timer")
+    up, how = N.Up(Mock.time, true)
+    check(up and how == "timer", "the game's timer")
+    Mock.RemoveAura("player", "Shadow Trance")
+    settle()
+    check(not N.Up(Mock.time, true), "hidden again")
+
+    -- 3. The game's proc art, for up to the buff's 10 seconds.
+    Mock.Fire("SPELL_ACTIVATION_OVERLAY_SHOW", IDS.shadowTrance)
+    up, how = N.Up(Mock.time, true)
+    check(up and how == "art", "the proc art")
+    Mock.Advance(10.2)
+    check(not N.Up(Mock.time, true), "for 10 seconds at most")
+    Mock.Fire("SPELL_ACTIVATION_OVERLAY_SHOW", IDS.shadowTrance)
+    Mock.Fire("SPELL_ACTIVATION_OVERLAY_HIDE", IDS.shadowTrance)
+    check(not N.Up(Mock.time, true), "or until the art goes")
+
+    -- 4. The glow on Shadow Bolt's button, gone when you cast it.
+    Mock.Fire("SPELL_ACTIVATION_OVERLAY_GLOW_SHOW", IDS.shadowBolt)
+    up, how = N.Up(Mock.time, true)
+    check(up and how == "glow", "Shadow Bolt's glow")
+    Mock.Cast(IDS.shadowBolt)
+    check(not N.Up(Mock.time, true), "used up by casting Shadow Bolt")
+
+    local line = N.Diagnostics()
+    check(line:find("not up", 1, true) and line:find("instant", 1, true) and line:find("glow", 1, true),
+        "/fw debug says which signs have been seen: " .. line)
+end)
+
+test("nightfall: an instant Shadow Bolt counts only once it has been seen with a cast time", function()
+    local ns, world = boot({ setup = function(w) w.castTimes["Shadow Bolt"] = 0 end })
+    local N = ns.Nightfall
+    Mock.SetCombat(true, true)
+    settle()
+    check(not N.Up(Mock.time, true), "0 from the start is not trusted")
+    world.castTimes["Shadow Bolt"] = 2500
+    N.Up(Mock.time, true)
+    world.castTimes["Shadow Bolt"] = 0
+    check(N.Up(Mock.time, true), "trusted once it has read above 0")
+    world.castTimesHidden = true
+    check(not N.Up(Mock.time, true), "nothing to go on when the game hides cast times")
+    check(N.Diagnostics():find("hidden by the game", 1, true), "and /fw debug says so")
+end)
+
+test("channel bar: Wrack says what to cast in each window", function()
+    -- Corruption is the only one of Wrack's DoTs this Warlock knows, to
+    -- begin with.
+    local ns, world = boot({ unlearned = { "siphonLife", "baneAgony" } })
+    local n = 0
+    -- A Wrack on a new enemy, 1 second after `setup` puts DoTs on it.
+    local function wrack(setup, lead)
+        n = n + 1
+        Mock.SetTarget(hostile("Creature-0-" .. n))
+        setup()
+        Mock.Advance(lead or 1)
+        Mock.Channel(IDS.wrack, 6)
+        return ns.Channel.current, Mock.time
+    end
+    local function corruption(duration)
+        return function()
+            Mock.AddAura("target", IDS.corruption, { duration = duration or 18, harmful = true })
+        end
+    end
+    local function icons()
+        local list = {}
+        for _, texture in ipairs(drawnOnBar(ns, "advice")) do
+            list[#list + 1] = texture:GetTexture()
+        end
+        return list
+    end
+
+    -- Corruption ticks 1 s after it went on and every 3 s; under Wrack once
+    -- more halfway between. Blue from 1.5 to 2 s and from 3.5 to 5 s.
+    local c, start = wrack(corruption())
+    equal(#c.windows, 2, "two windows")
+    equal(#c.advice, 0, "nothing to cast: stay in Wrack")
+    equal(#icons(), 0, "no icons")
+    Mock.StopChannel()
+
+    -- Nightfall up, and Corruption running out at 4.5 s: Shadow Bolt in the
+    -- first window, Corruption in the last that opens before it runs out.
+    Mock.AddAura("player", IDS.shadowTrance, { duration = 10 })
+    c, start = wrack(corruption(5.5))
+    equal(#c.advice, 2, "two things to cast")
+    check(c.advice[1].key == "shadowBolt" and c.advice[1].why == "Nightfall"
+        and c.advice[1].window == c.windows[1], "Shadow Bolt first")
+    check(c.advice[2].key == "corruption" and c.advice[2].why == "runs out"
+        and c.advice[2].window == c.windows[2], "then Corruption, before it runs out")
+    local drawn = icons()
+    equal(#drawn, 2, "two icons")
+    equal(drawn[1], ns.Spells.shadowBolt.icon, "Shadow Bolt's")
+    equal(drawn[2], ns.Spells.corruption.icon, "Corruption's")
+    local edges = drawnOnBar(ns, "adviceEdge")
+    check(edges[1].color[1] > 0.9 and edges[1].color[3] < 0.5, "Nightfall's in gold")
+    local trackWidth = ns.cfg.channel.width - ns.cfg.channel.height - 3
+    near(edges[1].points[1].x, trackWidth * 1.5 / 6, "over where the first window opens")
+    check(edges[1].points[1].y > 0, "above the bar")
+    equal(edges[1].alpha, 1, "the next one bright")
+    check(edges[2].alpha < 1, "the later one dimmer")
+    Mock.Advance(2.2)
+    equal(#icons(), 1, "gone once its window has passed")
+    Mock.StopChannel()
+    Mock.RemoveAura("player", "Shadow Trance")
+
+    -- A bonus tick due 0.3 s after the end: cast Wrack again a moment early.
+    c, start = wrack(corruption(), 1.2)
+    check(c.recast and math.abs(c.recast.before - (start + 6.3)) < 0.001, "Wrack again before the end")
+    equal(icons()[1], ns.Spells.wrack.icon, "Wrack's icon over the end")
+    Mock.StopChannel()
+
+    -- Nightfall coming up part of the way through, while the game hides
+    -- your buffs: Shadow Bolt turns instant.
+    Mock.SetTarget(hostile("Creature-0-99"))
+    Mock.AddAura("target", IDS.corruption, { duration = 18, harmful = true })
+    Mock.Advance(1)
+    Mock.SetCombat(true, true)
+    Mock.Channel(IDS.wrack, 6)
+    c = ns.Channel.current
+    equal(#c.advice, 0, "nothing at first")
+    world.castTimes["Shadow Bolt"] = 0
+    Mock.Advance(0.3)
+    check(#c.advice == 1 and c.advice[1].key == "shadowBolt", "Shadow Bolt once it turns instant")
+    equal(icons()[1], ns.Spells.shadowBolt.icon, "and drawn")
+    check(ns.Channel.Diagnostics():find("what to cast: Shadow Bolt", 1, true), "/fw debug says it")
+    Mock.StopChannel()
+    world.castTimes["Shadow Bolt"] = 2500
+    Mock.SetCombat(false, false)
+
+    -- Switched off.
+    ns.cfg.channel.advice = false
+    ns:Fire("SETTINGS_CHANGED")
+    Mock.AddAura("player", IDS.shadowTrance, { duration = 10 })
+    wrack(corruption())
+    equal(#icons(), 0, "no icons with it off")
+    Mock.StopChannel()
+end)
+
+test("channel bar: Wrack says which of your DoTs is missing, leaving Agony out under another Bane", function()
+    local ns = boot()
+    Mock.SetTarget(hostile())
+    Mock.AddAura("target", IDS.corruption, { duration = 18, harmful = true })
+    Mock.Advance(1)
+    Mock.Channel(IDS.wrack, 6)
+    local c = ns.Channel.current
+    equal(#c.advice, 2, "both windows used")
+    check(c.advice[1].key == "baneAgony" and c.advice[1].why == "missing", "Bane of Agony first")
+    check(c.advice[2].key == "siphonLife" and c.advice[2].why == "missing", "then Siphon Life")
+    Mock.StopChannel()
+
+    Mock.SetTarget(hostile("Creature-0-2"))
+    Mock.AddAura("target", IDS.corruption, { duration = 18, harmful = true })
+    Mock.AddAura("target", IDS.baneDoom, { duration = 60, harmful = true })
+    Mock.Advance(1)
+    Mock.Channel(IDS.wrack, 6)
+    c = ns.Channel.current
+    equal(#c.advice, 1, "one thing to cast")
+    equal(c.advice[1].key, "siphonLife", "Siphon Life: your Bane of Doom stays")
+    Mock.StopChannel()
+
+    -- Nothing to suggest without an enemy targeted.
+    Mock.SetTarget(nil)
+    Mock.Advance(0.2)
+    Mock.Channel(IDS.wrack, 6)
+    equal(#ns.Channel.current.advice, 0, "no target, no advice")
+    Mock.StopChannel()
 end)
 
 test("debug command reports the state", function()

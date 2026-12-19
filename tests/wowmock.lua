@@ -490,6 +490,7 @@ local EVENTS = set [[
     UNIT_SPELLCAST_SUCCEEDED NAME_PLATE_UNIT_ADDED NAME_PLATE_UNIT_REMOVED
     ADDON_RESTRICTION_STATE_CHANGED SPELL_ACTIVATION_OVERLAY_GLOW_SHOW SPELL_ACTIVATION_OVERLAY_GLOW_HIDE
     UNIT_SPELLCAST_CHANNEL_START UNIT_SPELLCAST_CHANNEL_UPDATE UNIT_SPELLCAST_CHANNEL_STOP
+    SPELL_ACTIVATION_OVERLAY_SHOW SPELL_ACTIVATION_OVERLAY_HIDE
 ]]
 
 local function NewWorld()
@@ -507,6 +508,7 @@ local function NewWorld()
         instanceLookup = "errors",
         auraContainer = false,  -- the client offers Blizzard_AuraContainer to addons
         castsHidden = false,    -- the player's channel and cooldowns are secret
+        castTimesHidden = false, -- spells' cast times are secret
         channel = nil,          -- { spellId, start, finish } while the player channels
         gcd = nil,              -- { start, duration } of the global cooldown
         combat = false, dead = false, mounted = false, taxi = false, resting = false, grouped = false,
@@ -648,7 +650,8 @@ local function install()
             if not id or not world.spellNames[id] then return nil end
             return {
                 name = world.spellNames[id], spellID = id, iconID = 136000 + id % 1000,
-                castTime = world.castTimes[world.spellNames[id]] or 0,
+                castTime = (world.castTimesHidden and Mock.Secret or function(v) return v end)(
+                    world.castTimes[world.spellNames[id]] or 0),
             }
         end,
     }

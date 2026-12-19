@@ -231,6 +231,7 @@ ns:On("PLAYER_LOGIN", function()
         return
     end
     ns.Sense.Start()
+    ns.Nightfall.Start()
     ns.Channel.Start()
     ns.UI.Start()
     ns.ready = true

@@ -12,7 +12,11 @@
 --             out to where it is worth no more. The spark that marks now
 --             turns blue while you are in one;
 --   Wrack     your DoTs' bonus ticks as violet notches along the top, and a
---             red line where one of those DoTs runs out mid-channel.
+--             red line where one of those DoTs runs out mid-channel;
+--   advice    Wrack: over where each window opens, the icon of what to cast
+--             in it (Core/Channel.lua), Shadow Bolt for Nightfall in a gold
+--             edge; Wrack's own icon over the end when it is to be cast again
+--             a moment early. The next one is bright, the later ones dimmer.
 -- It fills from the left as time runs, so what is still to come sits on
 -- the dark of the bar, where the blue reads best; or it drains like the
 -- game's own channel bar.
@@ -26,6 +30,8 @@ ns.ChannelBar = Bar
 
 local BLUE = { 0.30, 0.64, 1.00 }
 local BONUS = { 0.84, 0.62, 1.00 }
+local GOLD = { 0.98, 0.80, 0.28 }
+local BLACK = { 0, 0, 0 }
 local WINDOW_ALPHA = 0.85
 local SAMPLE_PAUSE = 0.8 -- seconds between the preview's samples
 local LATE = 0.25        -- a channel this long past its end is over, stop or no stop
@@ -34,6 +40,7 @@ local anchor, handle, body, icon, track, fill, layer, sparkFrame, spark, nameTex
 local lock, gcdLine, tail
 local pools = {}
 local bands = {}    -- window -> its band, to light the one you are in
+local adviceMarks = {} -- { back, mark, window } per icon of what to cast
 local shown         -- the channel on the bar: the game's, or a sample
 local shownBuild    -- which build of it is drawn; pushback builds it again
 local width, height = 1, 1 -- of the bar, without the icon
@@ -69,6 +76,7 @@ local function ReleaseAll()
     for window in pairs(bands) do
         bands[window] = nil
     end
+    adviceMarks = {}
 end
 
 ---------------------------------------------------------------------------
@@ -117,6 +125,23 @@ local function Gradient(texture, leftAlpha, rightAlpha)
     if not ok then
         texture:SetVertexColor(r, g, b, (leftAlpha + rightAlpha) / 2)
     end
+end
+
+-- An icon above the bar at time t, in an edge of the given colour, kept
+-- within the bar's ends.
+local function AdviceMark(c, t, texture, edge, size, window)
+    local back, mark = Take("adviceEdge"), Take("advice")
+    local x = max(size / 2 + 1, min(width - size / 2 - 1, X(c, t)))
+    back:ClearAllPoints()
+    back:SetPoint("BOTTOM", layer, "TOPLEFT", x, 2)
+    back:SetSize(size + 2, size + 2)
+    back:SetVertexColor(edge[1], edge[2], edge[3], 1)
+    mark:ClearAllPoints()
+    mark:SetPoint("CENTER", back, "CENTER", 0, 0)
+    mark:SetSize(size, size)
+    mark:SetTexture(texture or Media.question)
+    mark:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    adviceMarks[#adviceMarks + 1] = { back = back, mark = mark, window = window }
 end
 
 ---------------------------------------------------------------------------
@@ -194,6 +219,19 @@ local function Layout(c)
             line:SetVertexColor(missing[1], missing[2], missing[3], 1)
         end
     end
+
+    -- Wrack: what to cast in each window, and when to cast Wrack again early.
+    if cfg.advice and c.advice then
+        local size = max(12, floor(height * 0.9 + 0.5))
+        for _, item in ipairs(c.advice) do
+            local spell = ns.Spells[item.key]
+            AdviceMark(c, item.window.from, spell and spell.icon, item.why == "Nightfall" and GOLD or BLACK,
+                size, item.window)
+        end
+        if c.recast then
+            AdviceMark(c, c.recast.t, ns.Spells.wrack.icon or c.icon, BLUE, size, nil)
+        end
+    end
 end
 
 -- The running parts: the bar's edge, the spark, the time.
@@ -205,6 +243,10 @@ local function Tick(now)
     if (c.sample and now > c.finish + SAMPLE_PAUSE) or (not c.sample and now > c.finish + LATE) then
         Bar.Update()
         return
+    end
+    if not c.sample and ns.cfg.channel.advice then
+        -- Nightfall can come up mid-channel; this redraws the bar if so.
+        ns.Channel.Poll(now)
     end
     if Filling() then
         fill:SetValue(max(0, min(c.length, now - c.start)))
@@ -224,6 +266,20 @@ local function Tick(now)
         spark:SetVertexColor(1, 1, 1, 0.9)
     end
     timeText:SetText(ns.cfg.channel.time and ns.FormatTime(max(0, c.finish - now)) or "")
+
+    -- What to cast: the next one bright, later ones dimmer, past ones gone.
+    local first = true
+    for _, item in ipairs(adviceMarks) do
+        local gone = item.window ~= nil and now > item.window.to
+        item.back:SetShown(not gone)
+        item.mark:SetShown(not gone)
+        if not gone then
+            local alpha = first and 1 or 0.55
+            first = false
+            item.back:SetAlpha(alpha)
+            item.mark:SetAlpha(alpha)
+        end
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -283,6 +339,8 @@ function Bar.Create()
     Pool("tick", "ARTWORK", 2)
     Pool("bonus", "OVERLAY")
     Pool("dotEnd", "OVERLAY", 1)
+    Pool("adviceEdge", "OVERLAY", 2)
+    Pool("advice", "OVERLAY", 3)
 
     -- Now: a bright line on the bar's edge.
     sparkFrame = CreateFrame("Frame", nil, track)

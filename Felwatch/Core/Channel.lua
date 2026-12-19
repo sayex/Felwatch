@@ -30,6 +30,16 @@
 --           with none due just after the channel ends, it runs to the end,
 --           fainter: there is nothing left to lose. With none of those DoTs
 --           of yours up, Wrack is a plain channel.
+--
+-- What to cast (Wrack only): each window can be given something to spend
+-- it on (Channel.Advise). In order: a DoT of yours that is missing from the
+-- target, in the first window left; a DoT that runs out before the next
+-- Wrack's global is over, in the last window that opens before it does;
+-- and with Nightfall up (Core/Nightfall.lua) an instant Shadow Bolt, in the
+-- first window left. A window with nothing in it is for staying in Wrack.
+-- When a bonus tick is due so soon after the end that Wrack, cast again as
+-- it ends, would miss it, Wrack is to be cast again a moment before the end,
+-- giving up its own last tick (c.recast).
 local _, ns = ...
 
 local IsSecret, Plain, Try = ns.IsSecret, ns.Plain, ns.Try
@@ -44,6 +54,9 @@ local GCD_SPELL = 61304
 local DEFAULT_GCD = 1.5
 -- Shorter than this, a window is no use to anyone.
 local MIN_WINDOW = 0.05
+-- A bonus tick due less than this after Wrack ends is caught only by
+-- casting Wrack again a moment early: in time, reaction and latency.
+local RECAST_LEAD = 0.5
 
 local defsByKey = {}
 for _, def in ipairs(ns.ChannelDefs) do
@@ -53,6 +66,7 @@ Channel.defs = defsByKey
 
 -- How the last channel was read, for /fw debug.
 local report
+local lastAdvice
 
 ---------------------------------------------------------------------------
 -- Working it out
@@ -119,6 +133,7 @@ local function WrackWindows(c)
         end
     end
     times[#times + 1] = after or c.finish
+    c.after = after
     local windows = {}
     for i = 1, #times - 1 do
         -- Nothing fits while the global from starting Wrack runs.
@@ -151,13 +166,95 @@ function Channel.Build(c)
             c.ticks[#c.ticks + 1] = tick
         end
     end
-    c.bonus, c.dotEnds = {}, {}
+    c.bonus, c.dotEnds, c.after = {}, {}, nil
     c.wrack = c.def.quickens == true and c.dots ~= nil and #c.dots > 0
     if c.wrack then
         c.bonus = BonusTicks(c, c.finish + c.gcd + 0.001)
         c.windows = WrackWindows(c)
     else
         c.windows = PlainWindows(c)
+    end
+    return Channel.Advise(c, c.sample and c.start or GetTime())
+end
+
+-- What to spend Wrack's windows on, from `now` (see the top of this file):
+-- c.advice, a list of { window, key, why } in the order of the windows,
+-- with key the spell to cast and why one of "missing", "runs out" and
+-- "Nightfall"; c.recast, { t, before } when Wrack is to be cast again a
+-- moment before it ends at t, for the bonus tick due at `before`.
+-- c.nightfall says whether Nightfall was taken to be up.
+function Channel.Advise(c, now)
+    c.advice, c.recast, c.nightfall = {}, nil, nil
+    if not c.def.quickens then
+        return c
+    end
+    local nightfall = c.sample or (ns.Nightfall.Up(now, true) and true or false)
+    c.nightfall = nightfall
+
+    local free, taken = {}, {}
+    for _, window in ipairs(c.windows) do
+        if window.to > now then
+            free[#free + 1] = window
+        end
+    end
+    local function First()
+        for _, window in ipairs(free) do
+            if not taken[window] then
+                return window
+            end
+        end
+        return nil
+    end
+    local function LastBefore(t)
+        local best
+        for _, window in ipairs(free) do
+            if not taken[window] and window.from < t then
+                best = window
+            end
+        end
+        return best
+    end
+    local function Give(window, key, why)
+        if window then
+            taken[window] = true
+            c.advice[#c.advice + 1] = { window = window, key = key, why = why }
+        end
+    end
+
+    for _, key in ipairs(c.missingDots or {}) do
+        Give(First(), key, "missing")
+    end
+    local running = {}
+    for _, dot in ipairs(c.dots or {}) do
+        if dot.ends < c.finish + c.gcd then
+            running[#running + 1] = dot
+        end
+    end
+    table.sort(running, function(a, b) return a.ends < b.ends end)
+    for _, dot in ipairs(running) do
+        Give(LastBefore(dot.ends) or First(), dot.key, "runs out")
+    end
+    if nightfall then
+        Give(First(), "shadowBolt", "Nightfall")
+    end
+    table.sort(c.advice, function(a, b) return a.window.from < b.window.from end)
+
+    -- Using the last window means casting Wrack again before that tick
+    -- anyway.
+    local last = c.windows[#c.windows]
+    if c.after and c.after - c.finish < RECAST_LEAD and not (last and taken[last]) then
+        c.recast = { t = c.finish, before = c.after }
+    end
+
+    if not c.sample then
+        local names = {}
+        for _, item in ipairs(c.advice) do
+            names[#names + 1] = (Spells[item.key].name or Spells[item.key].en) .. " (" .. item.why .. ")"
+        end
+        if c.recast then
+            names[#names + 1] = "Wrack again a moment early"
+        end
+        lastAdvice = #names > 0 and table.concat(names, ", then ") or "nothing"
     end
     return c
 end
@@ -212,20 +309,39 @@ local function ReadGCD(start)
     return start + DEFAULT_GCD, DEFAULT_GCD, "assumed"
 end
 
+-- Whether another spell of yours that shares def's slot (a target holds
+-- one Bane of yours) is on the target.
+local function SlotTaken(def)
+    if not def.slot then
+        return false
+    end
+    for _, other in pairs(Spells) do
+        if other ~= def and other.slot == def.slot and other.known
+            and ns.Sense.TargetDebuff(other) == "active" then
+            return true
+        end
+    end
+    return false
+end
+
 -- Your Corruption, Bane of Agony and Siphon Life on the target, with when
--- their ticks count from. Felwatch's own record serves where the game
--- hides the target's auras.
+-- their ticks count from; and the ones you know that are not on it, for
+-- the advice (not Bane of Agony while another Bane of yours is). Felwatch's
+-- own record serves where the game hides the target's auras.
 local function ReadDots()
-    local dots = {}
+    local dots, missing = {}, {}
+    local enemy = ns.Read(UnitExists, "target") == true and ns.Read(UnitCanAttack, "player", "target") == true
     for _, entry in ipairs(ns.WrackDots) do
         local def = Spells[entry.key]
         local status, expires, duration = ns.Sense.TargetDebuff(def)
         if status == "active" and type(expires) == "number" and expires > 0
             and type(duration) == "number" and duration > 0 then
             dots[#dots + 1] = { key = entry.key, every = entry.every, at = expires - duration, ends = expires }
+        elseif status == "missing" and enemy and def.known and not SlotTaken(def) then
+            missing[#missing + 1] = entry.key
         end
     end
-    return dots
+    return dots, missing
 end
 
 local function Changed()
@@ -276,7 +392,7 @@ local function OnStart(_, unit, _, spellID)
     local gcdFrom
     c.gcdEnd, c.gcd, gcdFrom = ReadGCD(start)
     if def.quickens then
-        c.dots = ReadDots()
+        c.dots, c.missingDots = ReadDots()
     end
     Channel.Build(c)
     Channel.current = c
@@ -315,6 +431,23 @@ local function OnStop(_, unit)
     end
 end
 
+-- While Wrack runs: Nightfall can come up part of the way through (from a
+-- DoT's tick), and the advice follows it. The bar calls this as it draws.
+local polledAt
+function Channel.Poll(now)
+    local c = Channel.current
+    if not (c and c.def.quickens) or (polledAt and now - polledAt < 0.1 and now >= polledAt) then
+        return
+    end
+    polledAt = now
+    local up = ns.Nightfall.Up(now) and true or false
+    if up ~= c.nightfall then
+        Channel.Advise(c, now)
+        c.built = c.built + 1
+        Changed()
+    end
+end
+
 function Channel.Start()
     ns:OnUnit("UNIT_SPELLCAST_CHANNEL_START", "player", nil, OnStart)
     ns:OnUnit("UNIT_SPELLCAST_CHANNEL_UPDATE", "player", nil, OnUpdate)
@@ -326,8 +459,8 @@ end
 
 ---------------------------------------------------------------------------
 -- Samples, for the preview while the frames are being arranged: a Wrack
--- with Corruption ticking on the target and a Bane of Agony that runs out
--- part of the way through, then a Drain Life.
+-- with Corruption ticking on the target, a Bane of Agony that runs out
+-- part of the way through and Nightfall up, then a Drain Life.
 ---------------------------------------------------------------------------
 local SAMPLES = { "wrack", "drainLife" }
 Channel.sampleCount = #SAMPLES
@@ -344,7 +477,7 @@ function Channel.Sample(index, start)
     if def.quickens then
         c.dots = {
             { key = "corruption", every = 3, at = start - 1, ends = start + 17 },
-            { key = "baneAgony", every = 2, at = start - 20.4, ends = start + 3.6 },
+            { key = "baneAgony", every = 2, at = start - 22.8, ends = start + 1.2 },
         }
     end
     return Channel.Build(c)
@@ -367,6 +500,9 @@ function Channel.Diagnostics()
     end
     if report.pushed then
         text = text .. (", pushed back %d time(s)"):format(report.pushed)
+    end
+    if lastAdvice and report.dots then
+        text = text .. ", what to cast: " .. lastAdvice
     end
     return text
 end

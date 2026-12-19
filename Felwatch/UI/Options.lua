@@ -496,12 +496,19 @@ local function BuildChannel()
     globals:Add(Kit.Toggle(globals, "Wrack: your DoTs' bonus ticks", function() return cfg().bonus end,
         function(value) cfg().bonus = value end,
         { hint = "Violet notches, and a red line where one of your DoTs runs out." }))
+    globals:Add(Kit.Toggle(globals, "Wrack: what to cast", function() return cfg().advice end,
+        function(value) cfg().advice = value end,
+        { hint = "An icon over each window: a DoT that is missing or running out, or Shadow Bolt while Nightfall is up." }))
     globals:Add(Kit.Note(globals, "Drain Life and the other channels: blue starts at each tick once your global "
         .. "is over, and fades towards the next tick. Stop right on a tick and nothing is wasted."), 6)
     globals:Add(Kit.Note(globals, "Wrack: your Corruption, Bane of Agony and Siphon Life tick again halfway "
         .. "between their usual ticks while it runs. Blue marks the gaps between those bonus ticks that a global "
         .. "fits in, up to the last moment you can start one and have Wrack going again for the next bonus tick. "
         .. "In blue, Wrack is only dealing its own damage."))
+    globals:Add(Kit.Note(globals, "What to cast: first a DoT of yours missing from the target, then one running out "
+        .. "(in the last window before it does), then Shadow Bolt while Nightfall is up, edged in gold. A window "
+        .. "with no icon is for staying in Wrack. Wrack's own icon at the end: cast it again a moment early, to "
+        .. "catch a bonus tick due just after it ends."))
 
     local size = page:Card("Size", 2)
     size:Add(Kit.Slider(size, "Width", 120, 420, 10, function() return cfg().width end, function(value)

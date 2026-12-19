@@ -76,7 +76,17 @@ While you channel, a bar shows the channel's ticks and marks in blue where a glo
 - **A plain channel** (Drain Life and the rest): each tick lands on its own beat, so the time to stop is just after a tick. Once your global from starting the channel is over, a blue band opens after each tick and fades toward the next one: the later in it you stop, the more channelling goes for nothing.
 - **Wrack:** while you channel it, your Corruption, Siphon Life and Bane of Agony on its target tick an extra time, halfway between their usual ticks. These bonus ticks only land while you channel, so the blue bands are the gaps between them that are at least a global long: stop anywhere in a band for a Shadow Bolt from Nightfall or a DoT recast, recast Wrack, and you are back before the next bonus tick. A band closes at its point of no return, a global before that tick. The bonus ticks are marked in violet at the top of the bar, and a red line shows where one of your DoTs runs out under it.
 
-The bar fills from the left as time runs, so what is still to come is on the dark of the bar, where the blue reads best. It can drain like the game's own channel bar instead. A white line shows where the global from starting the channel ends, and the spark along the bar turns blue while you are inside a band. The spell icon, its name, the time left and the tick marks can each be switched off, as can the bands and Wrack's marks, and the bar has its own width, height and opacity. It is on to begin with and moves like the other frames.
+**What to cast during Wrack.** An icon over each blue band says what to spend it on, in this order:
+
+1. A DoT of yours that is missing from the target, in the first band left. Bane of Agony is left out while another Bane of yours is on it.
+2. A DoT that runs out before your next Wrack's global is over, in the last band that opens before it does.
+3. Shadow Bolt while Nightfall is up, in a gold edge, in the first band left.
+
+A band with no icon is for staying in Wrack. When a bonus tick is due less than half a second after Wrack ends, Wrack's own icon in a blue edge sits over the end: cast it again a moment early, giving up its own last tick, or you will miss that bonus tick. The next icon is bright and later ones dimmer, and each goes once its band has passed. If Nightfall comes up part of the way through a Wrack, the icons are worked out again.
+
+Felwatch knows Nightfall is up from the Shadow Trance buff whenever the game shows your buffs. In a fight, when it can hide them, any one of four other signs will do: Shadow Bolt's cast time reading 0 (trusted only once it has been seen above 0), the game showing Felwatch's own Shadow Trance timer (only while the Shadow Trance tracker is on), the game's proc art for Shadow Trance, or the glow on Shadow Bolt's button. Which of these Forever gives in a fight is not yet known, so `/fw debug` lists the ones it has seen since you logged in.
+
+The bar fills from the left as time runs, so what is still to come is on the dark of the bar, where the blue reads best. It can drain like the game's own channel bar instead. A white line shows where the global from starting the channel ends, and the spark along the bar turns blue while you are inside a band. The spell icon, its name, the time left and the tick marks can each be switched off, as can the bands, Wrack's marks and the icons for what to cast, and the bar has its own width, height and opacity. It is on to begin with and moves like the other frames.
 
 The Wrack timings (the bonus tick halfway between a DoT's usual ticks, its beat not moving, a recast starting it over) were measured in game by the author of Warlock Kit; see [Sources and credits](#sources-and-credits).
 
@@ -165,7 +175,7 @@ Soul Shards, stones in your bags and your demon are not auras and are never hidd
 
 ### The channel bar in combat
 
-While the game hides your casts, it also hides the channel's own details and the global cooldown's timing. The bar still knows which channel it is, by asking the game whether each of your channels is the one being cast, a question it answers. It then times the channel from when it started and for as long as that spell lasts, and uses the global as it last read it out of combat (1.5 seconds if it never could). Haste and pushback then go unnoticed. Wrack's bonus ticks come from your DoTs as Felwatch knows them, from the game or from its estimate. `/fw debug` shows where the last channel's times came from.
+While the game hides your casts, it also hides the channel's own details and the global cooldown's timing. The bar still knows which channel it is, by asking the game whether each of your channels is the one being cast, a question it answers. It then times the channel from when it started and for as long as that spell lasts, and uses the global as it last read it out of combat (1.5 seconds if it never could). Haste and pushback then go unnoticed. Wrack's bonus ticks, and which of your DoTs are missing or running out, come from your DoTs as Felwatch knows them, from the game or from its estimate. Nightfall comes from the signs above. `/fw debug` shows where the last channel's times came from, what it said to cast, and which signs of Nightfall it has seen.
 
 ### Limits of the estimate
 
@@ -194,7 +204,8 @@ Felwatch/
   Core/Data.lua       spells, items and the tracker list
   Core/Sense.lua      reads the game: direct readings and estimates
   Core/Trackers.lua   turns that into one display state per tracker
-  Core/Channel.lua    your channels: ticks, Wrack's bonus ticks, where a global fits
+  Core/Nightfall.lua  whether Nightfall is up, from the buff or four other signs
+  Core/Channel.lua    your channels: ticks, Wrack's bonus ticks, where a global fits, what to cast
   Core/Commands.lua   slash commands
   UI/Theme.lua        themes, fonts and shared media
   UI/Sounds.lua       the sounds a proc alert can make
@@ -289,7 +300,7 @@ Spell data and API behaviour were taken from the [Warcraft Wiki](https://warcraf
 
 The way Felwatch keeps working while auras are hidden, by handing the display to Blizzard's aura container, and in particular the layout trick that shows a *missing* aura, comes from [EverAuras](https://github.com/Hackblarvest/EverAuras) by Hackblarvest (GPL-2.0), a fork of [WeakAuras 2](https://github.com/WeakAuras/WeakAuras2) by way of [M33kAuras](https://github.com/m33shoq/M33kAuras). EverAuras proved the approach in the game; Felwatch's implementation of it is in `UI/Engine.lua`.
 
-How Wrack works with your DoTs, and the idea of marking the gaps between its bonus ticks on the cast bar, come from [Warlock Kit](https://www.curseforge.com/wow/addons/warlock-kit) by Shuklock, who measured those timings in the game. Warlock Kit is not open source; Felwatch uses none of its code, only what it documents about Wrack, in an implementation of its own in `Core/Channel.lua`.
+How Wrack works with your DoTs, the idea of marking the gaps between its bonus ticks on the cast bar, and the four signs of Nightfall in a fight come from [Warlock Kit](https://www.curseforge.com/wow/addons/warlock-kit) by Shuklock, who measured those timings in the game. Warlock Kit is not open source; Felwatch uses none of its code, only what it documents, in an implementation of its own in `Core/Channel.lua` and `Core/Nightfall.lua`.
 
 The plain look of the on-screen trackers (a thin black edge, the time in the game's font, colour only for what wants attention) follows WeakAuras and EverAuras.
 
