@@ -29,6 +29,8 @@ local function PrintDebug()
         ns.Print(line)
     end
     ns.Print(ns.Engine.Diagnostics())
+    ns.Print(ns.Channel.Diagnostics())
+    ns.Print(ns.Nightfall.Diagnostics())
     local now = GetTime()
     for _, def in ipairs(ns.TrackerDefs) do
         local state = ns.Trackers.states[def.id]
