@@ -16,6 +16,8 @@ ns.defaults = {
     expiringBuff = 120,        -- seconds left at which a buff counts as running out
     expiringDot = 3,           -- seconds left at which a target effect counts as running out
     shardWarn = 2,             -- Soul Shards at or below this are flagged
+    deleteExtraShards = false, -- delete Soul Shards over keepShards, one per click (Core/Shards.lua)
+    keepShards = 20,           -- the most Soul Shards to keep while that is on
     soulstoneApply = "group",  -- remind to use a Soulstone: "never", "group", "always"
     groups = {
         reminders = {
@@ -40,6 +42,19 @@ ns.defaults = {
             alpha = 1, labels = false, timers = true, show = "always", x = -250, y = -20, sparkle = true,
             textIcons = true,
         },
+    },
+    -- The channel bar: your channels, their ticks, and in blue where a
+    -- global cooldown can be spent without losing anything.
+    channel = {
+        enabled = true, width = 260, height = 20, alpha = 1, x = 0, y = -205,
+        -- "drain" empties like the game's own channel bar. "fill": time
+        -- runs left to right instead.
+        direction = "drain",
+        -- ticks: the channel's own, or on Wrack your DoTs' bonus ticks
+        icon = true, name = true, time = true, ticks = true,
+        windows = true,       -- a blue lane where a global fits
+        advice = true,        -- Wrack: what to cast in each window
+        spells = { drainLife = true, drainSoul = true, wrack = true, healthFunnel = true, rainOfFire = true, hellfire = true },
     },
     trackers = {
         armor = true, soulLink = true, healthstone = true, soulstone = true, weaponStone = true,
@@ -197,5 +212,6 @@ function ns.ResetPositions()
             group.x, group.y = base.x, base.y
         end
     end
+    ns.cfg.channel.x, ns.cfg.channel.y = ns.defaults.channel.x, ns.defaults.channel.y
     ns:Fire("SETTINGS_CHANGED")
 end

@@ -8,6 +8,7 @@ local HELP = {
     "|cffffffff/fw lock|r  lock the frames in place",
     "|cffffffff/fw reset|r  put every frame back where it started",
     "|cffffffff/fw minimap|r  show or hide the minimap button",
+    "|cffffffff/fw shards|r  delete one Soul Shard over your limit",
     "|cffffffff/fw debug|r  show what the game lets the addon see right now",
 }
 
@@ -29,6 +30,9 @@ local function PrintDebug()
         ns.Print(line)
     end
     ns.Print(ns.Engine.Diagnostics())
+    ns.Print(ns.Channel.Diagnostics())
+    ns.Print(ns.Nightfall.Diagnostics())
+    ns.Print(ns.Shards.Diagnostics())
     local now = GetTime()
     for _, def in ipairs(ns.TrackerDefs) do
         local state = ns.Trackers.states[def.id]
@@ -70,6 +74,8 @@ local function Handle(message)
         ns.MinimapButton.SetEnabled(on)
         ns:Fire("SETTINGS_CHANGED")
         ns.Print(on and "minimap button shown." or "minimap button hidden. |cffffffff/fw minimap|r brings it back.")
+    elseif command == "shards" or command == "shard" then
+        ns.Shards.DeleteByHand()
     elseif command == "debug" or command == "status" then
         PrintDebug()
     else

@@ -150,6 +150,7 @@ local function Build(view, anchor, slot, def, cfg, ids)
         container:AddAuraSlot("found", spec.filter, {
             candidateFilters = filters,
             initializeFrame = function(button)
+                view.found = button
                 button:ClearAllPoints()
                 button:SetAllPoints(host)
                 Quiet(button)
@@ -230,6 +231,22 @@ end
 function Engine.Ready(id)
     local view = Engine.views[id]
     return view ~= nil and not view.broken
+end
+
+-- Whether the game is showing this tracker's aura as present: true or
+-- false, or nil where there is no such display or the game will not say.
+-- (For Nightfall, Core/Nightfall.lua.)
+function Engine.Showing(id)
+    local view = Engine.views[id]
+    local button = view and not view.broken and view.found
+    if not button then
+        return nil
+    end
+    local ok, shown = pcall(button.IsShown, button)
+    if ok and not ns.IsSecret(shown) and type(shown) == "boolean" then
+        return shown
+    end
+    return nil
 end
 
 function Engine.Show(id)

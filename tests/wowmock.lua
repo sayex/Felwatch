@@ -58,6 +58,7 @@ VALID.Frame = set([[
     CreateTexture CreateFontString CreateMaskTexture SetFrameLevel GetFrameLevel SetFrameStrata
     SetToplevel EnableMouse SetMovable SetClampedToScreen RegisterForDrag StartMoving
     StopMovingOrSizing SetID SetClipsChildren EnableMouseWheel SetClampRectInsets SetHitRectInsets
+    EnableKeyboard IsKeyboardEnabled SetPropagateKeyboardInput GetPropagateKeyboardInput
 ]], REGION)
 -- Blizzard_AuraContainer: displays the game fills in by itself.
 VALID.AuraContainer = set([[
@@ -211,7 +212,31 @@ function Methods:GetFrameLevel() return self.level end
 function Methods:SetScript(name, handler)
     assert(handler == nil or type(handler) == "function", "SetScript needs a function for " .. tostring(name))
     self.scripts[name] = handler
+    -- The client may take the keyboard for a frame as soon as it has a key
+    -- script, so the mock always does.
+    if handler and (name == "OnKeyDown" or name == "OnKeyUp") then
+        self.keyboard = true
+    end
 end
+function Methods:HookScript(name, handler)
+    assert(type(handler) == "function", "HookScript needs a function for " .. tostring(name))
+    local hooks = rawget(self, "hooks") or {}
+    self.hooks = hooks
+    hooks[name] = hooks[name] or {}
+    table.insert(hooks[name], handler)
+end
+function Methods:EnableKeyboard(enable) self.keyboard = enable == true end
+function Methods:IsKeyboardEnabled() return rawget(self, "keyboard") == true end
+-- Passing keys on can only be changed out of combat; in combat the call is
+-- blocked and changes nothing.
+function Methods:SetPropagateKeyboardInput(propagate)
+    if Mock.world.combat or Mock.world.propagateRefused then
+        Mock.blocked[#Mock.blocked + 1] = "SetPropagateKeyboardInput"
+        return
+    end
+    self.propagate = propagate == true
+end
+function Methods:GetPropagateKeyboardInput() return rawget(self, "propagate") == true end
 function Methods:GetScript(name) return self.scripts[name] end
 function Methods:RegisterEvent(event)
     if not Mock.knownEvents[event] then
@@ -347,6 +372,10 @@ function Methods:SetFrameStrata(strata) self.strata = strata end
 function Methods:SetColorTexture(r, g, b)
     assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "SetColorTexture needs numbers")
     self.color = { r, g, b }
+end
+function Methods:SetStatusBarColor(r, g, b, a)
+    assert(type(r) == "number" and type(g) == "number" and type(b) == "number", "SetStatusBarColor needs numbers")
+    self.color = { r, g, b, a }
 end
 function Methods:SetMinMaxValues(low, high) owned(self, "SetMinMaxValues"); self.minValue, self.maxValue = low, high end
 function Methods:SetValue(value)
@@ -485,6 +514,8 @@ local EVENTS = set [[
     BAG_UPDATE_DELAYED UNIT_AURA UNIT_PET UNIT_HEALTH UNIT_MAXHEALTH UNIT_INVENTORY_CHANGED
     UNIT_SPELLCAST_SUCCEEDED NAME_PLATE_UNIT_ADDED NAME_PLATE_UNIT_REMOVED
     ADDON_RESTRICTION_STATE_CHANGED SPELL_ACTIVATION_OVERLAY_GLOW_SHOW SPELL_ACTIVATION_OVERLAY_GLOW_HIDE
+    UNIT_SPELLCAST_CHANNEL_START UNIT_SPELLCAST_CHANNEL_UPDATE UNIT_SPELLCAST_CHANNEL_STOP
+    SPELL_ACTIVATION_OVERLAY_SHOW SPELL_ACTIVATION_OVERLAY_HIDE
 ]]
 
 local function NewWorld()
@@ -501,6 +532,10 @@ local function NewWorld()
         --   "works"   an opaque aura while it exists, nothing once it is gone
         instanceLookup = "errors",
         auraContainer = false,  -- the client offers Blizzard_AuraContainer to addons
+        castsHidden = false,    -- the player's channel and cooldowns are secret
+        castTimesHidden = false, -- spells' cast times are secret
+        channel = nil,          -- { spellId, start, finish } while the player channels
+        gcd = nil,              -- { start, duration } of the global cooldown
         combat = false, dead = false, mounted = false, taxi = false, resting = false, grouped = false,
         instanceType = "none",
         spellNames = {}, knownSpells = {}, castTimes = {},
@@ -508,6 +543,17 @@ local function NewWorld()
         target = nil,           -- { guid, hostile, dead, plate }
         pet = nil,              -- { family, dead, health, maxHealth }
         bags = { [0] = {} },
+        bagSizes = {},          -- slots per bag (16 unless set)
+        bagFamily = {},         -- bag family flags per bag: 4 holds only Soul Shards
+        held = nil,             -- the item on the cursor: { bag, slot, id, count }
+        -- Input. The game lets an addon delete an item only while it handles
+        -- a click or a key press of the player's, one item per press.
+        hardware = false,       -- a click or key press is being handled right now
+        hardwareUsed = false,   -- and it has already been spent on a deletion
+        inputCounts = true,     -- key presses and clicks on the world count as the player's own
+        wrongPickup = nil,      -- picking up a slot puts this item ID on the cursor instead
+        propagateRefused = false, -- the game will not let a frame pass keys on, even out of combat
+        bagUpdatePending = false,
         mainHand = 12345, weaponEnchant = nil,
     }
 end
@@ -524,6 +570,7 @@ local function install()
     _G.issecretvalue = IsSecret
     _G.CreateFrame = CreateFrame
     _G.UIParent = NewObject("Frame", nil, "UIParent")
+    _G.WorldFrame = NewObject("Frame", nil, "WorldFrame")
     _G.STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TTF"
     _G.UISpecialFrames = {}
     _G.SlashCmdList = {}
@@ -640,10 +687,42 @@ local function install()
             if not id or not world.spellNames[id] then return nil end
             return {
                 name = world.spellNames[id], spellID = id, iconID = 136000 + id % 1000,
-                castTime = world.castTimes[world.spellNames[id]] or 0,
+                castTime = (world.castTimesHidden and Mock.Secret or function(v) return v end)(
+                    world.castTimes[world.spellNames[id]] or 0),
             }
         end,
     }
+    -- The global cooldown, read through its stand-in spell.
+    C_Spell.GetSpellCooldown = function(id)
+        assert(type(id) == "number", "GetSpellCooldown needs a spell ID here")
+        if id ~= 61304 then return nil end
+        local gcd = world.gcd
+        local active = gcd ~= nil and Mock.time < gcd.start + gcd.duration
+        local info = {
+            startTime = active and gcd.start or 0, duration = active and gcd.duration or 0,
+            isEnabled = true, isActive = active, modRate = 1,
+        }
+        if world.castsHidden then
+            info.startTime, info.duration = Mock.Secret(info.startTime), Mock.Secret(info.duration)
+        end
+        return info
+    end
+    C_Spell.IsCurrentSpell = function(id)
+        assert(type(id) == "number", "IsCurrentSpell needs a spell ID here")
+        local channel = world.channel
+        return channel ~= nil and Mock.time < channel.finish and channel.spellId == id
+    end
+    _G.UnitChannelInfo = function(unit)
+        local channel = world.channel
+        if unit ~= "player" or not channel or Mock.time >= channel.finish then return nil end
+        local name = world.spellNames[channel.spellId]
+        local values = { name, name, 136000 + channel.spellId % 1000, channel.start * 1000, channel.finish * 1000,
+            false, false, channel.spellId }
+        if world.castsHidden then
+            for _, index in ipairs({ 1, 2, 3, 4, 5, 8 }) do values[index] = Mock.Secret(values[index]) end
+        end
+        return unpack(values, 1, 8)
+    end
     _G.C_SpellBook = {
         IsSpellKnownOrInSpellBook = function(id) return world.knownSpells[id] == true end,
     }
@@ -706,14 +785,73 @@ local function install()
         IsCombatLogRestricted = function() return world.restricted end,
     }
 
+    local function itemAt(bag, slot)
+        return world.bags[bag] and world.bags[bag][slot] or nil
+    end
+    local function pickUp(bag, slot, count)
+        assert(world.held == nil, "an item was picked up while the cursor already held one")
+        local item = itemAt(bag, slot)
+        if not item or item.locked then
+            return
+        end
+        item.locked = true
+        world.held = { bag = bag, slot = slot, id = world.wrongPickup or item.id, count = count or item.count or 1 }
+    end
     _G.C_Container = {
-        GetContainerNumSlots = function(bag) return world.bags[bag] and 16 or 0 end,
+        GetContainerNumSlots = function(bag) return world.bags[bag] and (world.bagSizes[bag] or 16) or 0 end,
         GetContainerItemInfo = function(bag, slot)
-            local item = world.bags[bag] and world.bags[bag][slot]
+            local item = itemAt(bag, slot)
             if not item then return nil end
-            return { itemID = item.id, stackCount = item.count or 1 }
+            return { itemID = item.id, stackCount = item.count or 1, isLocked = item.locked == true }
+        end,
+        GetContainerNumFreeSlots = function(bag)
+            local free = 0
+            for slot = 1, (world.bagSizes[bag] or 16) do
+                if not itemAt(bag, slot) then free = free + 1 end
+            end
+            return free, world.bagFamily[bag] or 0
+        end,
+        PickupContainerItem = function(bag, slot) pickUp(bag, slot) end,
+        SplitContainerItem = function(bag, slot, amount)
+            local item = itemAt(bag, slot)
+            assert(item and amount >= 1 and amount < (item.count or 1), "split needs fewer than the whole stack")
+            pickUp(bag, slot, amount)
         end,
     }
+    _G.GetCursorInfo = function()
+        local held = world.held
+        if not held then return nil end
+        return "item", held.id, "|Hitem:" .. held.id .. "|h[item]|h"
+    end
+    _G.ClearCursor = function()
+        local held = world.held
+        if held then
+            local item = itemAt(held.bag, held.slot)
+            if item then item.locked = nil end
+            world.held = nil
+        end
+    end
+    _G.DeleteCursorItem = function()
+        local held = world.held
+        if not held then return end
+        if not world.hardware or world.hardwareUsed then
+            -- Blocked: ADDON_ACTION_BLOCKED, and the item stays on the cursor.
+            Mock.blocked[#Mock.blocked + 1] = "DeleteCursorItem"
+            return
+        end
+        world.hardwareUsed = true
+        local item = itemAt(held.bag, held.slot)
+        item.locked = nil
+        local left = (item.count or 1) - held.count
+        if left > 0 then
+            item.count = left
+        else
+            world.bags[held.bag][held.slot] = nil
+        end
+        world.held = nil
+        Mock.deleted[#Mock.deleted + 1] = held.id
+        world.bagUpdatePending = true
+    end
     _G.C_Item = {
         GetItemIconByID = function(id) return 130000 + id end,
     }
@@ -744,6 +882,8 @@ function Mock.Reset()
     Mock.registered = {}
     Mock.knownEvents = EVENTS
     Mock.chat, Mock.sounds, Mock.errors = {}, {}, {}
+    Mock.deleted, Mock.blocked = {}, {}
+    Mock.keysToGame, Mock.swallowed = {}, {}
     Mock.world = NewWorld()
     install()
     setmetatable(_G, {
@@ -871,6 +1011,11 @@ end
 -- Lets game time pass, running OnUpdate scripts as the client would.
 function Mock.Advance(seconds, step)
     step = step or 0.05
+    -- An item deleted since the last frame: the bags say so now.
+    if Mock.world.bagUpdatePending then
+        Mock.world.bagUpdatePending = false
+        Mock.Fire("BAG_UPDATE_DELAYED")
+    end
     local remaining = seconds
     while remaining > 1e-9 do
         local delta = math.min(step, remaining)
@@ -885,6 +1030,29 @@ function Mock.Advance(seconds, step)
             end
         end
     end
+end
+
+-- The player starts channelling a spell for `seconds`, which sets off the
+-- global cooldown (1.5 seconds unless `gcd` says otherwise).
+function Mock.Channel(spellId, seconds, gcd)
+    local world = Mock.world
+    world.channel = { spellId = spellId, start = Mock.time, finish = Mock.time + seconds }
+    world.gcd = { start = Mock.time, duration = gcd or 1.5 }
+    local id = world.castsHidden and Mock.Secret(spellId) or spellId
+    Mock.Fire("UNIT_SPELLCAST_CHANNEL_START", "player", "Cast-0-1", id)
+end
+
+-- Damage taken pushes the end of the channel back by `seconds`.
+function Mock.PushChannel(seconds)
+    local channel = assert(Mock.world.channel, "no channel to push")
+    channel.finish = channel.finish - seconds
+    Mock.Fire("UNIT_SPELLCAST_CHANNEL_UPDATE", "player", "Cast-0-1", channel.spellId)
+end
+
+function Mock.StopChannel()
+    local channel = Mock.world.channel
+    Mock.world.channel = nil
+    Mock.Fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "Cast-0-1", channel and channel.spellId or 0)
 end
 
 function Mock.AddAura(unit, spellId, options)
@@ -926,6 +1094,68 @@ end
 function Mock.SetBag(items)
     Mock.world.bags[0] = items
     Mock.Fire("BAG_UPDATE_DELAYED")
+end
+
+-- Runs fn as the game runs code behind a click or key press of the
+-- player's: allowed one deletion.
+function Mock.Hardware(fn, ...)
+    local world = Mock.world
+    world.hardware, world.hardwareUsed = true, false
+    local ok, err = pcall(fn, ...)
+    world.hardware = false
+    if not ok then
+        error(err, 0)
+    end
+end
+
+-- Runs a frame's script and then whatever was hooked onto it.
+local function runScript(object, name, ...)
+    local handler = object.scripts[name]
+    if handler then
+        handler(object, ...)
+    end
+    local hooks = rawget(object, "hooks")
+    for _, hook in ipairs(hooks and hooks[name] or {}) do
+        hook(object, ...)
+    end
+end
+
+local function asInput(fn)
+    if Mock.world.inputCounts then
+        Mock.Hardware(fn)
+    else
+        fn()
+    end
+end
+
+-- The player clicks on the game world: a mouse button goes down.
+function Mock.Click(button)
+    asInput(function()
+        runScript(WorldFrame, "OnMouseDown", button or "LeftButton")
+    end)
+end
+
+-- The player presses a key. Every shown frame that takes the keyboard sees
+-- it; one that does not pass keys on keeps it from the game.
+function Mock.PressKey(key)
+    asInput(function()
+        for index = 1, #Mock.frames do
+            local frame = Mock.frames[index]
+            if rawget(frame, "keyboard") and Methods.IsVisible(frame) then
+                runScript(frame, "OnKeyDown", key)
+                if not rawget(frame, "propagate") then
+                    Mock.swallowed[#Mock.swallowed + 1] = key
+                    return
+                end
+            end
+        end
+        Mock.keysToGame[#Mock.keysToGame + 1] = key
+    end)
+end
+
+-- The player presses the key bound to a binding in Bindings.xml.
+function Mock.PressBinding(body)
+    Mock.Hardware(assert(loadstring(body)))
 end
 
 function Mock.SetPet(pet)

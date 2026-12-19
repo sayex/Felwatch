@@ -10,7 +10,7 @@ random numbers, so the output is the same on every machine.
 Two kinds of texture come out of it:
 
   White shapes (Round2, Round4, Circle, Check, Gem, Speaker, Bevel, EdgeFine,
-  Grain, and the trackers' IconEdge and RingThin) that the addon tints with
+  Grain, and the trackers' RingThin) that the addon tints with
   SetVertexColor, so one file serves every theme and every status.
 
   Painted pieces (Parchment, EdgeGold, Ring, Socket, Corner) whose colours
@@ -351,23 +351,6 @@ def edge_gold(size, radius):
     return paint(size, size, shader)
 
 
-def icon_edge(size):
-    """The edge of a tracker that wants attention, for the on-screen
-    trackers, which are drawn as plainly as the game's own buttons: a black
-    pixel, a white pixel that takes the status colour, and a faint dark
-    pixel to part it from the icon. Square, so it stays crisp."""
-    def shader(x, y):
-        depth = min(x, y, size - x, size - y)
-        if depth < 1:
-            return (0.0, 0.0, 0.0, 1.0)
-        if depth < 2:
-            return (1.0, 1.0, 1.0, 1.0)
-        if depth < 3:
-            return (0.0, 0.0, 0.0, 0.45)
-        return CLEAR
-    return paint(size, size, shader, samples=1)
-
-
 def ring_thin(size):
     """The ring of a round tracker: a thin white band that takes the status
     colour, a touch lighter at the top, between two dark lines, with a soft
@@ -484,7 +467,6 @@ def main():
     write_tga("Bevel.tga", bevel(32, 3))         # buttons, the chosen segment; margins 8
     write_tga("EdgeFine.tga", edge_fine(32, 3))  # outline of panels and buttons; margins 8
     write_tga("Grain.tga", grain(256))           # the dark body of a window
-    write_tga("IconEdge.tga", icon_edge(16))     # edge of a tracker that wants attention; margins 4
     write_tga("RingThin.tga", ring_thin(64))     # ring of a round tracker
     # Painted pieces.
     write_tga("Parchment.tga", parchment(256))   # the page

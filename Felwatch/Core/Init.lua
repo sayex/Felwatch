@@ -3,7 +3,7 @@ local ADDON, ns = ...
 
 ns.name = ADDON
 ns.title = "Felwatch"
-ns.version = "0.5.0"
+ns.version = "0.6.0"
 ns.ready = false
 
 ---------------------------------------------------------------------------
@@ -231,6 +231,9 @@ ns:On("PLAYER_LOGIN", function()
         return
     end
     ns.Sense.Start()
+    ns.Nightfall.Start()
+    ns.Channel.Start()
+    ns.Shards.Start()
     ns.UI.Start()
     ns.ready = true
     ns.Setup.MaybeStart()
