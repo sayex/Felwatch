@@ -17,6 +17,8 @@ It was built for the combat addon restrictions of the modern client, so it keeps
 | **Procs** | Only while the effect is up, with a glow and a sound | Shadow Trance (Nightfall), Decimation, Amplify Curse, Fel Domination |
 | **Status** | Always | Soul Shard count |
 
+A **channel bar** shows your Drain Life, Drain Soul, Wrack, Health Funnel, Rain of Fire and Hellfire, and marks in blue where you can spend a global cooldown without losing a tick. See [Channel bar](#channel-bar).
+
 The demon reminder stays away while you are mounted, on a flight path, or after a Demonic Sacrifice. Only spells your character has learned are tracked, so a level 12 Warlock and a level 60 one each see what applies to them. Every tracker can be switched off.
 
 ## First run
@@ -49,7 +51,7 @@ Each of the four groups is its own frame with its own settings.
 - **Visibility:** each group can be shown always, only in combat or only out of combat.
 - **Profiles:** settings and positions are stored in profiles; each character remembers which one it uses.
 
-On screen the trackers are drawn as plainly as the game's own buttons, in the manner of WeakAuras and EverAuras: the spell icon with a thin black edge and its time in the game's font, large and outlined. A tracker that is fine carries no colour. Colour means it wants you: an edge, a glow and the time in amber for running out; an edge and a glow in red for missing, with the icon washed red as well; the theme's colour for a proc. Rings and bars are always in the status colour (the theme's for healthy, amber, red, grey for idle), and bars use the game's own bar texture.
+On screen the trackers are drawn as plainly as the game's own buttons, in the manner of WeakAuras and EverAuras: the spell icon with a thin black edge and its time in the game's font, large and outlined. A tracker that is fine carries no colour. Colour means it wants you, and it goes behind the icon, never over it, so the icon itself stays clear: a band of colour round the icon, a glow and the time in amber for running out; the band and the glow in red for missing; the theme's colour for a proc. Rings and bars are always in the status colour (the theme's for healthy, amber, red, grey for idle), and bars use the game's own bar texture.
 
 The options window (`/fw`) is a grimoire:
 - a cover of dark hide in a gilded frame, with the title in the game's own lettering;
@@ -59,13 +61,24 @@ The options window (`/fw`) is a grimoire:
 - a cut stone per theme that you click, and a tick box with its spell icon for every tracker, on the page of the frame it belongs to;
 - a status line along the bottom.
 
-It opens on an **Overview**: your Soul Shards, how many trackers and frames are on and the active profile at a glance, each of the four frames with what it is set to (click one to open its page), the quick setup and the slash commands.
+It opens on an **Overview**: your Soul Shards, how many trackers and frames are on and the active profile at a glance, each frame (the four groups and the channel bar) with what it is set to (click one to open its page), the quick setup and the slash commands.
 
 The theme tints the windows as well as the trackers: the hide of the cover, the stone in the header, the ticks and the sliders all take its colour.
 
 Titles use the game's own font; the rest of the text in Felwatch uses the Barlow typeface.
 
 Anything missing also sparkles: small stars run round its icon until it is dealt with. Sparkles are on for Reminders and Status. They are off for Target, where effects are missing on every new enemy. Each frame's page has a tick box for it.
+
+## Channel bar
+
+While you channel, a bar shows the channel's ticks and marks in blue where a global cooldown fits: where you can cast something else and come back without losing anything. It follows Drain Life, Drain Soul, Wrack, Health Funnel, Rain of Fire and Hellfire; each can be left out on its page of the options.
+
+- **A plain channel** (Drain Life and the rest): each tick lands on its own beat, so the time to stop is just after a tick. Once your global from starting the channel is over, a blue band opens after each tick and fades toward the next one: the later in it you stop, the more channelling goes for nothing.
+- **Wrack:** while you channel it, your Corruption, Siphon Life and Bane of Agony on its target tick an extra time, halfway between their usual ticks. These bonus ticks only land while you channel, so the blue bands are the gaps between them that are at least a global long: stop anywhere in a band for a Shadow Bolt from Nightfall or a DoT recast, recast Wrack, and you are back before the next bonus tick. A band closes at its point of no return, a global before that tick. The bonus ticks are marked in violet at the top of the bar, and a red line shows where one of your DoTs runs out under it.
+
+The bar fills from the left as time runs, so what is still to come is on the dark of the bar, where the blue reads best. It can drain like the game's own channel bar instead. A white line shows where the global from starting the channel ends, and the spark along the bar turns blue while you are inside a band. The spell icon, its name, the time left and the tick marks can each be switched off, as can the bands and Wrack's marks, and the bar has its own width, height and opacity. It is on to begin with and moves like the other frames.
+
+The Wrack timings (the bonus tick halfway between a DoT's usual ticks, its beat not moving, a recast starting it over) were measured in game by the author of Warlock Kit; see [Sources and credits](#sources-and-credits).
 
 ## Sound
 
@@ -79,7 +92,7 @@ Sounds play through the master channel, so you hear them even with the game's so
 
 ## Moving the frames
 
-Open the options window with `/fw`. While it is open, every group is outlined and labelled and carries sample content for all of its trackers, so you see each one at its full size. Drag each one where you want it, and close the window when you are done.
+Open the options window with `/fw`. While it is open, every group is outlined and labelled and carries sample content for all of its trackers, so you see each one at its full size. The channel bar plays sample channels, a Wrack and a Drain Life in turn. Drag each one where you want it, and close the window when you are done.
 
 Trackers and groups that are switched off stay out of sight, here too. The samples disappear when the window closes. The window opens at the left edge and remembers where you drag it.
 
@@ -95,7 +108,7 @@ Every group appears with sample content and a labelled outline. Drag each one wh
 /fw lock
 ```
 
-`/fw reset` puts all four back to their default positions.
+`/fw reset` puts every frame back in its default position.
 
 ## Commands
 
@@ -150,6 +163,10 @@ Soul Shards, stones in your bags and your demon are not auras and are never hidd
 - Proc alerts make no sound while the game draws them.
 - Changing a style or theme in the middle of a fight rebuilds these displays on the spot. It is safer to do that out of combat.
 
+### The channel bar in combat
+
+While the game hides your casts, it also hides the channel's own details and the global cooldown's timing. The bar still knows which channel it is, by asking the game whether each of your channels is the one being cast, a question it answers. It then times the channel from when it started and for as long as that spell lasts, and uses the global as it last read it out of combat (1.5 seconds if it never could). Haste and pushback then go unnoticed. Wrack's bonus ticks come from your DoTs as Felwatch knows them, from the game or from its estimate. `/fw debug` shows where the last channel's times came from.
+
 ### Limits of the estimate
 
 These apply only where the estimate is in use:
@@ -177,6 +194,7 @@ Felwatch/
   Core/Data.lua       spells, items and the tracker list
   Core/Sense.lua      reads the game: direct readings and estimates
   Core/Trackers.lua   turns that into one display state per tracker
+  Core/Channel.lua    your channels: ticks, Wrack's bonus ticks, where a global fits
   Core/Commands.lua   slash commands
   UI/Theme.lua        themes, fonts and shared media
   UI/Sounds.lua       the sounds a proc alert can make
@@ -185,6 +203,7 @@ Felwatch/
   UI/Widget.lua       one tracker on screen, in any style
   UI/Engine.lua       displays the game draws while it hides auras
   UI/Groups.lua       the four movable groups
+  UI/ChannelBar.lua   the channel bar
   UI/Options.lua      the options window
   UI/Setup.lua        the quick setup shown on a first install
   UI/Minimap.lua      the minimap button
@@ -269,6 +288,8 @@ It needs a CurseForge API token in the repository secret `CF_API_TOKEN`. A tag w
 Spell data and API behaviour were taken from the [Warcraft Wiki](https://warcraft.wiki.gg/wiki/World_of_Warcraft:_Forever) and from Blizzard's interface source as mirrored at [Gethe/wow-ui-source](https://github.com/Gethe/wow-ui-source/tree/forever).
 
 The way Felwatch keeps working while auras are hidden, by handing the display to Blizzard's aura container, and in particular the layout trick that shows a *missing* aura, comes from [EverAuras](https://github.com/Hackblarvest/EverAuras) by Hackblarvest (GPL-2.0), a fork of [WeakAuras 2](https://github.com/WeakAuras/WeakAuras2) by way of [M33kAuras](https://github.com/m33shoq/M33kAuras). EverAuras proved the approach in the game; Felwatch's implementation of it is in `UI/Engine.lua`.
+
+How Wrack works with your DoTs, and the idea of marking the gaps between its bonus ticks on the cast bar, come from [Warlock Kit](https://www.curseforge.com/wow/addons/warlock-kit) by Shuklock, who measured those timings in the game. Warlock Kit is not open source; Felwatch uses none of its code, only what it documents about Wrack, in an implementation of its own in `Core/Channel.lua`.
 
 The plain look of the on-screen trackers (a thin black edge, the time in the game's font, colour only for what wants attention) follows WeakAuras and EverAuras.
 

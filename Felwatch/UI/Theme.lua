@@ -25,7 +25,6 @@ ns.Media = {
     bevel = MEDIA .. "Bevel.tga",
     edgeFine = MEDIA .. "EdgeFine.tga",
     grain = MEDIA .. "Grain.tga",
-    iconEdge = MEDIA .. "IconEdge.tga",
     ringThin = MEDIA .. "RingThin.tga",
     -- Painted pieces.
     parchment = MEDIA .. "Parchment.tga",
@@ -48,12 +47,12 @@ ns.Media = {
 local SLICES = {
     [ns.Media.round2] = 2, [ns.Media.round4] = 4, [ns.Media.shadow] = 30,
     [ns.Media.bevel] = 6, [ns.Media.edgeFine] = 6, [ns.Media.socket] = 6,
-    [ns.Media.edgeGold] = 12, [ns.Media.iconEdge] = 4,
+    [ns.Media.edgeGold] = 12,
 }
 -- Outlines and shadows: hollow, so a client that cannot nine-slice gets
 -- nothing in their place rather than a filled rectangle.
 local HOLLOW = {
-    [ns.Media.shadow] = true, [ns.Media.edgeFine] = true, [ns.Media.edgeGold] = true, [ns.Media.iconEdge] = true,
+    [ns.Media.shadow] = true, [ns.Media.edgeFine] = true, [ns.Media.edgeGold] = true,
 }
 
 -- A texture showing one of the shapes above, tinted. A client that cannot

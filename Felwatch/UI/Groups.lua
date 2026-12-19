@@ -1,4 +1,5 @@
--- Felwatch: the four movable groups and their layout.
+-- Felwatch: the four movable groups and their layout, and what every movable
+-- frame shares: the outline and handle it is dragged by while arranging.
 local _, ns = ...
 
 local Widget = ns.Widget
@@ -46,6 +47,7 @@ function ns.SetArranging(reason, on)
         for _, id in ipairs(ns.GroupOrder) do
             UI.groups[id]:ApplyHandle()
         end
+        ns.ChannelBar.ApplyHandle()
     end
     ns:RequestRefresh()
 end
@@ -56,8 +58,8 @@ end
 local Group = {}
 Group.__index = Group
 
-local function SavePosition(group)
-    local anchor = group.anchor
+-- Stores where a frame was dragged to in its settings (cfg.x, cfg.y).
+function UI.SavePosition(anchor, cfg)
     local centerX, centerY = anchor:GetCenter()
     local parentX, parentY = UIParent:GetCenter()
     if not (centerX and parentX) then
@@ -66,24 +68,15 @@ local function SavePosition(group)
     -- Offsets are stored in the anchor's own scale, relative to the centre
     -- of the screen, so they survive resolution and UI scale changes.
     local ratio = UIParent:GetEffectiveScale() / anchor:GetEffectiveScale()
-    local cfg = group.cfg
     cfg.x = math.floor((centerX - parentX * ratio) + 0.5)
     cfg.y = math.floor((centerY - parentY * ratio) + 0.5)
     anchor:ClearAllPoints()
     anchor:SetPoint("CENTER", UIParent, "CENTER", cfg.x, cfg.y)
 end
 
-local function NewGroup(id)
-    local self = setmetatable({ id = id, widgets = {}, states = Trackers.byGroup[id] }, Group)
-
-    local anchor = CreateFrame("Frame", "FelwatchGroup_" .. id, UIParent)
-    anchor:SetSize(40, 40)
-    anchor:SetMovable(true)
-    anchor:SetClampedToScreen(true)
-    anchor:SetFrameStrata("MEDIUM")
-    self.anchor = anchor
-
-    -- Drag handle and outline, visible only while arranging
+-- The outline and title that mark a frame while arranging, and the handle
+-- it is dragged by. getCfg returns where the frame's position is kept.
+function UI.NewHandle(anchor, getCfg)
     local handle = CreateFrame("Button", nil, anchor)
     handle:SetFrameLevel(anchor:GetFrameLevel() + 20)
     handle:EnableMouse(true)
@@ -109,9 +102,37 @@ local function NewGroup(id)
     end)
     handle:SetScript("OnDragStop", function()
         anchor:StopMovingOrSizing()
-        SavePosition(self)
+        UI.SavePosition(anchor, getCfg())
     end)
-    self.handle = handle
+    return handle
+end
+
+-- Colours a handle in the theme, names it, and shows it while arranging.
+function UI.PaintHandle(handle, title, shown)
+    local r, g, b = unpack(ns.Theme().accent)
+    local plate, gold = ns.Kit.C.plate, ns.Kit.C.gold
+    handle.fill:SetVertexColor(r, g, b, 0.10)
+    handle.line:SetVertexColor(r, g, b, 0.95)
+    handle.badge:SetVertexColor(plate[1], plate[2], plate[3], 0.96)
+    handle.badgeLine:SetVertexColor(gold[1], gold[2], gold[3], 1)
+    handle.title:SetText(title:upper())
+    handle.title:SetTextColor(gold[1], gold[2], gold[3], 1)
+    handle.badge:SetWidth((handle.title:GetStringWidth() or 60) + 18)
+    handle:SetShown(shown)
+end
+
+local function NewGroup(id)
+    local self = setmetatable({ id = id, widgets = {}, states = Trackers.byGroup[id] }, Group)
+
+    local anchor = CreateFrame("Frame", "FelwatchGroup_" .. id, UIParent)
+    anchor:SetSize(40, 40)
+    anchor:SetMovable(true)
+    anchor:SetClampedToScreen(true)
+    anchor:SetFrameStrata("MEDIUM")
+    self.anchor = anchor
+
+    -- Drag handle and outline, visible only while arranging
+    self.handle = UI.NewHandle(anchor, function() return self.cfg end)
 
     return self
 end
@@ -152,17 +173,7 @@ end
 
 -- The outline and title that mark the group while arranging.
 function Group:ApplyHandle()
-    local handle = self.handle
-    local r, g, b = unpack(ns.Theme().accent)
-    local plate, gold = ns.Kit.C.plate, ns.Kit.C.gold
-    handle.fill:SetVertexColor(r, g, b, 0.10)
-    handle.line:SetVertexColor(r, g, b, 0.95)
-    handle.badge:SetVertexColor(plate[1], plate[2], plate[3], 0.96)
-    handle.badgeLine:SetVertexColor(gold[1], gold[2], gold[3], 1)
-    handle.title:SetText(ns.GroupInfo[self.id].title:upper())
-    handle.title:SetTextColor(gold[1], gold[2], gold[3], 1)
-    handle.badge:SetWidth((handle.title:GetStringWidth() or 60) + 18)
-    handle:SetShown(ns.arranging == true)
+    UI.PaintHandle(self.handle, ns.GroupInfo[self.id].title, ns.arranging == true)
 end
 
 -- True while the group is switched on and so is at least one of its
@@ -317,6 +328,7 @@ function UI.ApplySettings()
     for _, id in ipairs(ns.GroupOrder) do
         UI.groups[id]:ApplySettings()
     end
+    ns.ChannelBar.ApplySettings()
     -- Unlocked frames always carry sample content and an outline, so they
     -- can be seen and moved.
     ns.SetPreview("unlock", not ns.cfg.locked)
@@ -327,6 +339,7 @@ function UI.Update()
     for _, id in ipairs(ns.GroupOrder) do
         UI.groups[id]:Update()
     end
+    ns.ChannelBar.Update()
 end
 
 local function TickAll()
@@ -354,6 +367,7 @@ function UI.Start()
     for _, id in ipairs(ns.GroupOrder) do
         UI.groups[id] = NewGroup(id)
     end
+    ns.ChannelBar.Create()
     UI.started = true
     UI.ApplySettings()
 

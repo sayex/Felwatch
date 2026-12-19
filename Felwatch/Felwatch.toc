@@ -16,6 +16,7 @@ Core\Database.lua
 Core\Data.lua
 Core\Sense.lua
 Core\Trackers.lua
+Core\Channel.lua
 UI\Theme.lua
 UI\Sounds.lua
 UI\Kit.lua
@@ -23,6 +24,7 @@ UI\Effects.lua
 UI\Widget.lua
 UI\Engine.lua
 UI\Groups.lua
+UI\ChannelBar.lua
 UI\Options.lua
 UI\Setup.lua
 UI\Minimap.lua

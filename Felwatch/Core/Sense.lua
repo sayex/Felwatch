@@ -130,6 +130,20 @@ function Sense.IsKnown(key)
     return def ~= nil and def.known == true
 end
 
+-- The key of one of Felwatch's spells by spell ID or, failing that, by its
+-- localized name. Either may be nil.
+function Sense.SpellKey(id, name)
+    local key = id and idIndex[id]
+    if key then
+        return key
+    end
+    if not name and id then
+        name = SpellName(id)
+    end
+    local list = name and nameIndex[name]
+    return list and list[1] or nil
+end
+
 local function DurationFor(def, id)
     if def.learnedDuration then
         return def.learnedDuration

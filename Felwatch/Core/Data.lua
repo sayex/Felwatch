@@ -67,6 +67,13 @@ ns.Spells = {
     demonicSacrifice = { en = "Demonic Sacrifice", ids = { 18788 }, role = "sacrifice" },
     shadowBolt = { en = "Shadow Bolt", ids = { 686, 695, 705, 1088, 1106, 7641, 11659, 11660, 11661, 25307 } },
     drainSoul = { en = "Drain Soul", ids = { 1120, 8288, 8289, 11675 } },
+
+    -- Channels, for the channel bar (ns.ChannelDefs below)
+    drainLife = { en = "Drain Life", ids = { 689, 699, 709, 7651, 11699, 11700 } },
+    wrack = { en = "Wrack", ids = { 1316697 } },
+    healthFunnel = { en = "Health Funnel", ids = { 755, 3698, 3699, 3700, 11693, 11694, 11695 } },
+    rainOfFire = { en = "Rain of Fire", ids = { 5740, 6219, 11677, 11678 } },
+    hellfire = { en = "Hellfire", ids = { 1949, 11683, 11684 } },
     createHealthstone = { en = "Create Healthstone", ids = { 6201, 6202, 5699, 11729, 11730 }, role = "create", creates = "healthstone" },
     createSoulstone = { en = "Create Soulstone", ids = { 693, 20752, 20755, 20756, 20757 }, role = "create", creates = "soulstone" },
     createFirestone = { en = "Create Firestone", ids = { 6366, 17951, 17952, 17953 }, role = "create", creates = "firestone" },
@@ -102,6 +109,40 @@ ns.PetFamilies = {
     [16] = "summonVoidwalker",
     [17] = "summonSuccubus",
     [15] = "summonFelhunter",
+}
+
+---------------------------------------------------------------------------
+-- Channels the channel bar follows, in the order of its options: how many
+-- ticks each has and how long it lasts. The length is used only when the
+-- game will not say how long a channel runs; the ticks are spread evenly
+-- over whatever it does say. Warcraft Wiki's Forever pages, December 2026:
+-- Drain Life a tick a second for 5 seconds, Drain Soul every 3 seconds for
+-- 15, Wrack a tick a second for 6, Health Funnel a tick a second for 10,
+-- Rain of Fire every 2 seconds for 8, Hellfire a tick a second for 15.
+---------------------------------------------------------------------------
+ns.ChannelDefs = {
+    { key = "drainLife", ticks = 5, seconds = 5 },
+    { key = "drainSoul", ticks = 5, seconds = 15 },
+    -- quickens: while it is channelled, the DoTs in ns.WrackDots tick again
+    -- halfway between their usual ticks.
+    { key = "wrack", ticks = 6, seconds = 6, quickens = true },
+    { key = "healthFunnel", ticks = 10, seconds = 10 },
+    { key = "rainOfFire", ticks = 4, seconds = 8 },
+    { key = "hellfire", ticks = 15, seconds = 15 },
+}
+
+-- The DoTs Wrack quickens, and the seconds between their usual ticks. While
+-- Wrack is channelled on their target each of them ticks once more halfway
+-- between two of its usual ticks: a bonus tick. Their usual ticks do not
+-- move, recasting a DoT starts its ticks over, and the bonus ticks stop
+-- with the channel. (Wrack's tooltip on the Warcraft Wiki: "deal their
+-- periodic damage 100% faster"; the halfway timing and the tick intervals
+-- as measured in the game by the author of the Warlock Kit addon, November
+-- 2026.)
+ns.WrackDots = {
+    { key = "corruption", every = 3 },
+    { key = "baneAgony", every = 2 },
+    { key = "siphonLife", every = 3 },
 }
 
 ---------------------------------------------------------------------------
@@ -171,6 +212,11 @@ ns.GroupInfo = {
     target = { title = "Target", hint = "Your curses, banes and damage over time on the current enemy." },
     procs = { title = "Procs", hint = "Short alerts for effects you should act on now." },
     status = { title = "Status", hint = "Your Soul Shards, always in view." },
+}
+
+ns.ChannelInfo = {
+    title = "Channel bar",
+    hint = "Your channels, with where you can spend a global without losing a tick.",
 }
 
 ns.TrackerDefs = {
