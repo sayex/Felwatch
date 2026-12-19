@@ -52,6 +52,7 @@ ns.defaults = {
         icon = true, name = true, time = true, ticks = true,
         windows = true,       -- blue where a global fits
         bonus = true,         -- Wrack: your DoTs' bonus ticks, and where one runs out
+        advice = true,        -- Wrack: what to cast in each window
         spells = { drainLife = true, drainSoul = true, wrack = true, healthFunnel = true, rainOfFire = true, hellfire = true },
     },
     trackers = {

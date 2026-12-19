@@ -16,6 +16,7 @@ Core\Database.lua
 Core\Data.lua
 Core\Sense.lua
 Core\Trackers.lua
+Core\Nightfall.lua
 Core\Channel.lua
 UI\Theme.lua
 UI\Sounds.lua
