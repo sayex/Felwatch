@@ -17,6 +17,8 @@ It was built for the combat addon restrictions of the modern client, so it keeps
 | **Procs** | Only while the effect is up, with a glow and a sound | Shadow Trance (Nightfall), Decimation, Amplify Curse, Fel Domination |
 | **Status** | Always | Soul Shard count |
 
+Felwatch can also keep your Soul Shards at or under a number you choose, deleting the extras. It is off to begin with. See [Soul Shard limit](#soul-shard-limit).
+
 A **channel bar** shows your Drain Life, Drain Soul, Wrack, Health Funnel, Rain of Fire and Hellfire, and marks in blue where you can spend a global cooldown without losing a tick. See [Channel bar](#channel-bar).
 
 The demon reminder stays away while you are mounted, on a flight path, or after a Demonic Sacrifice. Only spells your character has learned are tracked, so a level 12 Warlock and a level 60 one each see what applies to them. Every tracker can be switched off.
@@ -90,6 +92,25 @@ The bar fills from the left as time runs, so what is still to come is on the dar
 
 The Wrack timings (the bonus tick halfway between a DoT's usual ticks, its beat not moving, a recast starting it over) were measured in game by the author of Warlock Kit; see [Sources and credits](#sources-and-credits).
 
+## Soul Shard limit
+
+Felwatch can delete the Soul Shards you have over a number you choose. Switch it on under **General → Soul Shards** in the options with **Delete Soul Shards over a limit**, and set **Most Soul Shards to keep** (1 to 40, 20 to begin with).
+
+- It counts the shards in every bag you carry, a soul bag (Soul Pouch, Felcloth Bag, Core Felcloth Bag) included. The bank is left alone.
+- The shards in your ordinary bags go first. If you are still over the limit after that, the soul bag gives up its own. Within a bag, the last slots go first.
+- Only an item the game confirms is a Soul Shard is ever deleted. If something else lands on the cursor, it goes straight back.
+
+**On your next key press.** The game lets an addon delete an item only while it handles a key press or a click of yours, and only one item for each, so a shard over the limit is not deleted the moment it arrives. Felwatch deletes it on your next input instead:
+- every key you press out of combat (moving, casting, anything) deletes one shard over the limit, so in practice they are gone a moment after the fight;
+- so does every click on the game world;
+- a key you bind to **Delete an extra Soul Shard** (the game's Key Bindings, under AddOns, Felwatch) deletes one per press, and `/fw shards` does the same and says how many are still over.
+
+Every key still goes on to the game as usual: Felwatch only looks at it on the way. The game lets an addon set that up only out of combat, so if you switch the limit on or log in during a fight, it starts when the fight ends. Felwatch takes the keyboard only after the game confirms the keys will go on; if it will not, Felwatch leaves the keyboard alone and uses world clicks only. With the limit off, it does not look at your keys at all.
+
+Nothing is deleted while you are dragging an item, so a key press never takes something off your cursor. The first deletion of a session is reported in the chat.
+
+If the game turns down a deletion on a key press or click, the shard goes back in its slot and Felwatch tells you in the chat, then stops trying on them with that version of the game client, so it is not turned down every time. The key binding and `/fw shards` still work. Switching the limit off and on again lets key presses and clicks try once more, and so does an update of the game client. `/fw debug` shows the limit, how many shards are over it and whether key presses are being used.
+
 ## Sound
 
 A proc alert plays a sound as it appears. Choose which one under **General → Sound** in the options. Picking a sound plays it, and the speaker button beside the list plays it again.
@@ -130,6 +151,7 @@ Every group appears with sample content and a labelled outline. Drag each one wh
 | `/fw lock` | Lock the frames in place |
 | `/fw reset` | Reset all frame positions |
 | `/fw minimap` | Show or hide the minimap button |
+| `/fw shards` | Delete one Soul Shard over your limit (see [Soul Shard limit](#soul-shard-limit)) |
 | `/fw debug` | Print what the game lets the addon see right now, and the state of every tracker |
 
 The options are also reachable from the minimap button, the game's AddOns settings list and the addon compartment button. The minimap button opens the options on a click and unlocks or locks the frames on a right-click. Drag it to move it round the minimap. It can be switched off on the General page or with `/fw minimap`.
@@ -199,6 +221,7 @@ The addon is plain Lua with no libraries of its own. It reads LibSharedMedia onl
 ```
 Felwatch/
   Felwatch.toc
+  Bindings.xml        the key binding for deleting a Soul Shard over the limit
   Core/Init.lua       secret-value helpers, events, refresh loop
   Core/Database.lua   settings and profiles
   Core/Data.lua       spells, items and the tracker list
@@ -206,6 +229,7 @@ Felwatch/
   Core/Trackers.lua   turns that into one display state per tracker
   Core/Nightfall.lua  whether Nightfall is up, from the buff or four other signs
   Core/Channel.lua    your channels: ticks, Wrack's bonus ticks, where a global fits, what to cast
+  Core/Shards.lua     the Soul Shard limit: deletes the extras, one per key press or click
   Core/Commands.lua   slash commands
   UI/Theme.lua        themes, fonts and shared media
   UI/Sounds.lua       the sounds a proc alert can make
