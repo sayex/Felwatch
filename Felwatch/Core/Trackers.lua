@@ -356,6 +356,18 @@ local function EvaluatePreview(state, def)
 end
 
 ---------------------------------------------------------------------------
+-- Whether the user wants this tracker in the present company and combat
+-- state. Only reminders have the setting (ns.cfg.when).
+local function WantedNow(id)
+    local when = ns.cfg.when[id]
+    if not when then
+        return true
+    end
+    local ctx = Sense.ctx
+    local company = ctx.raid and "raid" or ctx.grouped and "party" or "solo"
+    return when[company] ~= false and when[ctx.combat and "combat" or "nocombat"] ~= false
+end
+
 function Trackers.Evaluate()
     local enabled = ns.cfg.trackers
     local preview = ns.preview
@@ -365,7 +377,7 @@ function Trackers.Evaluate()
         if enabled[def.id] ~= false then
             if preview then
                 EvaluatePreview(state, def)
-            else
+            elseif WantedNow(def.id) then
                 evaluators[def.kind](state, def)
             end
         end

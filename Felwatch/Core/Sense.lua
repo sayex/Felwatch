@@ -833,6 +833,7 @@ local function UpdateContext()
     ctx.taxi = Read(UnitOnTaxi, "player") == true
     ctx.resting = Read(IsResting) == true
     ctx.grouped = Read(IsInGroup) == true
+    ctx.raid = Read(IsInRaid) == true
     ctx.aurasHidden = AurasGenerallyHidden()
     ctx.hasTarget = Read(UnitExists, "target") == true
         and Read(UnitCanAttack, "player", "target") == true
