@@ -1216,10 +1216,36 @@ test("Soulstone: asks to be used in a group, tracks its timer", function()
     Mock.SetBag({ { id = SOUL_SHARD }, { id = 9421 } })
     settle()
     check(not onScreen(ns, "soulstone"), "used: quiet while it lasts")
-    Mock.Advance(1700, 1)
+    Mock.Advance(1790, 1)
+    check(not onScreen(ns, "soulstone"), "still quiet with more than five seconds left")
+    Mock.Advance(6, 1)
+    check(onScreen(ns, "soulstone"), "back for the last five seconds")
     equal(state(ns, "soulstone").status, "expiring", "running out")
-    Mock.Advance(120, 1)
+    Mock.Advance(10, 1)
     equal(state(ns, "soulstone").text, "Create", "expired, no stone left")
+end)
+
+test("Soulstone: the countdown never goes back up", function()
+    -- After a cast the end is known exactly; after a reload only the saved
+    -- whole seconds are left. Both must run down evenly.
+    for _, reloaded in ipairs({ false, true }) do
+        local ns = boot()
+        Mock.Advance(0.37)
+        if reloaded then
+            ns.char.soulstoneUntil = time() + 1800
+        else
+            Mock.Cast(IDS.soulstoneUse)
+        end
+        Mock.Advance(1796, 1)
+        local first
+        for _ = 1, 20 do
+            Mock.Advance(0.13)
+            local expires = state(ns, "soulstone").expires
+            check(expires, "counting down")
+            first = first or expires
+            check(math.abs(expires - first) < 0.001, "the end moved by " .. (expires - first))
+        end
+    end
 end)
 
 test("demon: a reminder only while it is missing or dead", function()
