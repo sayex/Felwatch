@@ -34,6 +34,8 @@ local hiddenCache = {}
 local needResolve = true
 local targetSession = 0
 local pendingLearn
+-- The running Soulstone: its saved end, and the same moment in GetTime() terms.
+local soulstone = {}
 
 ---------------------------------------------------------------------------
 -- Spells
@@ -590,7 +592,9 @@ local function HandleCast(key, id)
         SetKnown("sacrificeBuff", true, now + duration, duration)
         known.soulLink = nil
     elseif role == "soulstone" then
-        ns.char.soulstoneUntil = time() + DurationFor(def, id)
+        local duration = DurationFor(def, id)
+        ns.char.soulstoneUntil = time() + duration
+        soulstone.saved, soulstone.expires = ns.char.soulstoneUntil, now + duration
     elseif role == "create" then
         pendingLearn = { kind = def.creates, at = now }
     end
@@ -779,18 +783,26 @@ function Sense.WeaponEnchant()
     return "absent"
 end
 
--- Seconds left on the Soulstone the player last used, or nil.
-function Sense.SoulstoneRemaining()
-    local expiresAt = ns.char.soulstoneUntil
-    if not expiresAt then
+-- When the Soulstone the player last used runs out, in GetTime() terms, or
+-- nil. The saved time is in whole seconds (time() has no fractions), so it is
+-- turned into GetTime() terms once and kept. Doing it anew on every update
+-- made the countdown jump back and forth by up to a second.
+function Sense.SoulstoneExpires()
+    local saved = ns.char.soulstoneUntil
+    if not saved then
         return nil
     end
-    local left = expiresAt - time()
-    if left <= 0 then
+    local now = GetTime()
+    local expires = now + saved - time()
+    -- Over two seconds apart is no rounding: the computer's clock was changed.
+    if soulstone.saved ~= saved or math.abs(soulstone.expires - expires) > 2 then
+        soulstone.saved, soulstone.expires = saved, expires
+    end
+    if soulstone.expires <= now then
         ns.char.soulstoneUntil = nil
         return nil
     end
-    return left
+    return soulstone.expires
 end
 
 -- True when the spell would be cast instantly right now. Stands in for
@@ -821,6 +833,7 @@ local function UpdateContext()
     ctx.taxi = Read(UnitOnTaxi, "player") == true
     ctx.resting = Read(IsResting) == true
     ctx.grouped = Read(IsInGroup) == true
+    ctx.raid = Read(IsInRaid) == true
     ctx.aurasHidden = AurasGenerallyHidden()
     ctx.hasTarget = Read(UnitExists, "target") == true
         and Read(UnitCanAttack, "player", "target") == true

@@ -759,6 +759,91 @@ function Kit.Segmented(parent, label, choices, get, set)
 end
 
 ---------------------------------------------------------------------------
+-- Switches: a label, and on the same line sets of small plates that are
+-- each on or off by themselves. A plate that is on is raised in the theme's
+-- colour.
+-- sets: { { { value, label, width }, ... }, ... }, one well per set
+---------------------------------------------------------------------------
+local SWITCH_H, SET_GAP = 24, 12
+
+function Kit.Switches(parent, label, sets, get, set, options)
+    options = options or {}
+    local holder = CreateFrame("Frame", nil, parent)
+    holder:SetHeight(30)
+    local x, icon = 0, nil
+    if options.icon then
+        icon = Kit.RingIcon(holder, RING)
+        icon:SetPoint("LEFT", holder, "LEFT", 0, 0)
+        x = RING + 8
+    end
+    local text = Kit.Text(holder, 13, "regular", C.ink)
+    text:SetPoint("LEFT", x, 0)
+    text:SetWordWrap(false)
+    text:SetText(label)
+
+    local plates, taken = {}, 0
+    -- From the right edge inwards, so the wells line up between rows.
+    for setIndex = #sets, 1, -1 do
+        local choices = sets[setIndex]
+        local well = CreateFrame("Frame", nil, holder)
+        well.felwatchSurface = "cover"
+        well:SetPoint("RIGHT", holder, "RIGHT", -taken, 0)
+        Kit.Shape(well, Media.socket, "BACKGROUND", 0):SetAllPoints()
+        local width = 2
+        for _, choice in ipairs(choices) do
+            local value = choice[1]
+            local button = CreateFrame("Button", nil, well)
+            button.value = value
+            button.label = label .. ": " .. choice[2]
+            button:SetPoint("LEFT", well, "LEFT", width, 0)
+            button:SetSize(choice[3], SWITCH_H - 4)
+            button.plate = Kit.Shape(button, Media.bevel, "ARTWORK", 0)
+            button.plate:SetPoint("TOPLEFT", 1, 0)
+            button.plate:SetPoint("BOTTOMRIGHT", -1, 0)
+            button.text = Kit.Text(button, 12, "bold", C.creamDim)
+            button.text:SetPoint("CENTER", 0, 0)
+            button.text:SetWidth(choice[3] - 4)
+            button.text:SetJustifyH("CENTER")
+            button.text:SetWordWrap(false)
+            button.text:SetText(choice[2])
+            button:SetScript("OnClick", function()
+                set(value, not get(value))
+                holder.Sync()
+                Changed()
+            end)
+            button:SetScript("OnEnter", function(self)
+                if not get(value) then Kit.Color(self.text, C.cream) end
+            end)
+            button:SetScript("OnLeave", function(self)
+                if not get(value) then Kit.Color(self.text, C.creamDim) end
+            end)
+            plates[#plates + 1] = button
+            width = width + choice[3]
+        end
+        well:SetSize(width + 2, SWITCH_H)
+        taken = taken + width + 2 + SET_GAP
+    end
+
+    function holder.Fit(width)
+        text:SetWidth(width - x - taken)
+    end
+
+    function holder.Sync()
+        local r, g, b = Kit.Accent()
+        for _, button in ipairs(plates) do
+            local on = get(button.value) and true or false
+            button.plate:SetVertexColor(r, g, b, 1)
+            button.plate:SetShown(on)
+            Kit.Color(button.text, on and C.onAccent or C.creamDim)
+        end
+        if icon then
+            icon.SetIcon(options.icon())
+        end
+    end
+    return holder
+end
+
+---------------------------------------------------------------------------
 -- Swatches: one cut stone per theme, a gilded ring round the chosen one.
 -- list: { { value, name, r, g, b }, ... }
 ---------------------------------------------------------------------------

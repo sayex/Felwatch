@@ -6,7 +6,7 @@ Felwatch keeps the things a Warlock has to maintain in view: armor, demon, stone
 
 It was built for the combat addon restrictions of the modern client, so it keeps working in combat, in battlegrounds and in the open world. See [How it works in combat](#how-it-works-in-combat).
 
-> **Status: 0.6.0, an early release.** Felwatch runs in WoW: Forever, and its logic is covered by automated tests against a simulated client. It has seen little real play so far, especially in combat. Expect rough edges, and please report them with the output of `/fw debug`.
+> **Status: 0.7.0, an early release.** Felwatch runs in WoW: Forever, and its logic is covered by automated tests against a simulated client. It has seen little real play so far, especially in combat. Expect rough edges, and please report them with the output of `/fw debug`.
 
 ## What it tracks
 
@@ -51,6 +51,7 @@ Each of the four groups is its own frame with its own settings.
 - **Words alone:** in the Text style a group can leave its icons out and show only the words.
 - **Your own wording:** every tracker can be given your own words in place of its name, on its frame's page: "Armor up!" for Demon Armor, say. They show on a line of text and on a bar. The word that follows a name (Missing, Create, Apply) is a caption; with captions off, your words stand alone, with the time when there is one.
 - **Visibility:** each group can be shown always, only in combat or only out of combat.
+- **When each reminder shows:** on the Reminders page, every reminder has its own switches for Solo, Party, Raid, In combat and Out of combat. It shows when both the company you are in and your combat state are switched on. All are on to begin with. The settings for the whole group, such as **Show** and **Hide reminders while resting**, still apply on top.
 - **Profiles:** settings and positions are stored in profiles; each character remembers which one it uses.
 
 On screen the trackers are drawn as plainly as the game's own buttons, in the manner of WeakAuras and EverAuras: the spell icon with a thin black edge and its time in the game's font, large and outlined. A tracker that is fine carries no colour. Colour means it wants you, and it goes behind the icon, never over it, so the icon itself stays clear: a band of colour round the icon, a glow and the time in amber for running out; the band and the glow in red for missing; the theme's colour for a proc. Rings and bars are always in the status colour (the theme's for healthy, amber, red, grey for idle), and bars use the game's own bar texture.
@@ -304,10 +305,10 @@ They load the addon into a mock client and walk it through real situations, incl
 Pushing a version tag publishes the addon to CurseForge and as a GitHub release:
 
 ```bash
-# after the commit that sets ## Version: 0.6.0 in Felwatch/Felwatch.toc has reached main
+# after the commit that sets ## Version: 0.7.0 in Felwatch/Felwatch.toc has reached main
 git switch main && git pull
-git tag v0.6.0
-git push origin v0.6.0
+git tag v0.7.0
+git push origin v0.7.0
 ```
 
 The Release workflow (`.github/workflows/release.yml`) does the rest, in this order:

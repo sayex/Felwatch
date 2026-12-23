@@ -1216,10 +1216,99 @@ test("Soulstone: asks to be used in a group, tracks its timer", function()
     Mock.SetBag({ { id = SOUL_SHARD }, { id = 9421 } })
     settle()
     check(not onScreen(ns, "soulstone"), "used: quiet while it lasts")
-    Mock.Advance(1700, 1)
+    Mock.Advance(1790, 1)
+    check(not onScreen(ns, "soulstone"), "still quiet with more than five seconds left")
+    Mock.Advance(6, 1)
+    check(onScreen(ns, "soulstone"), "back for the last five seconds")
     equal(state(ns, "soulstone").status, "expiring", "running out")
-    Mock.Advance(120, 1)
+    Mock.Advance(10, 1)
     equal(state(ns, "soulstone").text, "Create", "expired, no stone left")
+end)
+
+test("Soulstone: the countdown never goes back up", function()
+    -- After a cast the end is known exactly; after a reload only the saved
+    -- whole seconds are left. Both must run down evenly.
+    for _, reloaded in ipairs({ false, true }) do
+        local ns = boot()
+        Mock.Advance(0.37)
+        if reloaded then
+            ns.char.soulstoneUntil = time() + 1800
+        else
+            Mock.Cast(IDS.soulstoneUse)
+        end
+        Mock.Advance(1796, 1)
+        local first
+        for _ = 1, 20 do
+            Mock.Advance(0.13)
+            local expires = state(ns, "soulstone").expires
+            check(expires, "counting down")
+            first = first or expires
+            check(math.abs(expires - first) < 0.001, "the end moved by " .. (expires - first))
+        end
+    end
+end)
+
+test("each reminder shows only in the company and combat state chosen for it", function()
+    local ns, world = boot()
+    Mock.SetBag({ { id = SOUL_SHARD } })
+    Mock.SetPet(nil)
+    settle()
+    local function be(company, combat)
+        world.grouped, world.raid = company == "party", company == "raid"
+        Mock.Fire("GROUP_ROSTER_UPDATE")
+        Mock.SetCombat(combat)
+        settle()
+    end
+    for _, company in ipairs({ "solo", "party", "raid" }) do
+        for _, combat in ipairs({ false, true }) do
+            be(company, combat)
+            check(onScreen(ns, "healthstone"), "everywhere to begin with: " .. company)
+        end
+    end
+    for _, only in ipairs({ "solo", "party", "raid" }) do
+        for _, value in ipairs({ "solo", "party", "raid" }) do
+            ns.cfg.when.healthstone[value] = value == only
+        end
+        ns.cfg.when.healthstone.combat = false
+        for _, company in ipairs({ "solo", "party", "raid" }) do
+            for _, combat in ipairs({ false, true }) do
+                be(company, combat)
+                equal(onScreen(ns, "healthstone"), company == only and not combat,
+                    ("only %s out of combat; %s, combat %s"):format(only, company, tostring(combat)))
+                check(onScreen(ns, "pet"), "the other reminders are not touched")
+            end
+        end
+    end
+end)
+
+test("when to show: old profiles show everywhere, and the switches set it", function()
+    local ns = boot({ saved = { setupDone = true, profiles = { Default = { when = { armor = { raid = false } } } } } })
+    equal(ns.cfg.when.armor.raid, false, "a choice is kept")
+    local reminders = 0
+    for _, def in ipairs(ns.TrackerDefs) do
+        if def.group == "reminders" then
+            reminders = reminders + 1
+            for _, value in ipairs({ "solo", "party", "raid", "combat", "nocombat" }) do
+                if not (def.id == "armor" and value == "raid") then
+                    equal(ns.cfg.when[def.id][value], true, def.id .. " " .. value)
+                end
+            end
+        end
+    end
+    SlashCmdList.FELWATCH("")
+    local clicked = 0
+    for index = 1, #Mock.frames do
+        local label = rawget(Mock.frames[index], "label")
+        if label == "Soulstone: Raid" or label == "Soulstone: In combat" then
+            Mock.frames[index]:Click()
+            clicked = clicked + 1
+        end
+    end
+    equal(clicked, 2, "switches found")
+    equal(ns.cfg.when.soulstone.raid, false, "raid off")
+    equal(ns.cfg.when.soulstone.combat, false, "combat off")
+    equal(ns.cfg.when.soulstone.solo, true, "solo untouched")
+    equal(ns.cfg.when.healthstone.raid, true, "other reminders untouched")
 end)
 
 test("demon: a reminder only while it is missing or dead", function()
