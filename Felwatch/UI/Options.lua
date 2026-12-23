@@ -136,6 +136,11 @@ end
 
 local STYLE_CHOICES = { { "icons", "Icons" }, { "orbs", "Orbs" }, { "bars", "Bars" }, { "text", "Text" } }
 local SHOW_CHOICES = { { "always", "Always" }, { "combat", "Combat" }, { "nocombat", "No combat" } }
+-- When a reminder may show: with whom, and in or out of combat.
+local WHEN_SETS = {
+    { { "solo", "Solo", 56 }, { "party", "Party", 56 }, { "raid", "Raid", 56 } },
+    { { "combat", "In combat", 84 }, { "nocombat", "Out of combat", 104 } },
+}
 local GROW_CHOICES = {
     { "CENTER", "Centre" }, { "RIGHT", "Right" }, { "LEFT", "Left" }, { "DOWN", "Down" }, { "UP", "Up" },
 }
@@ -389,6 +394,22 @@ local function BuildGroup(id)
     local info = ns.GroupInfo[id]
     local page = NewPage(id, info.title, info.hint, GroupIcon(id))
     local cfg = function() return ns.cfg.groups[id] end
+
+    if id == "reminders" then
+        local when = Kit.Card(page.scroll.child, "When to show", CONTENT_WIDTH)
+        when:Add(Kit.Note(when, "Click to switch each one on or off. A reminder shows when both who you are with "
+            .. "and your combat state are lit."))
+        for _, def in ipairs(ns.TrackerDefs) do
+            if def.group == id then
+                local trackerId = def.id
+                when:Add(Kit.Switches(when, def.title, WHEN_SETS,
+                    function(value) return ns.cfg.when[trackerId][value] ~= false end,
+                    function(value, on) ns.cfg.when[trackerId][value] = on end,
+                    { icon = function() return ns.Trackers.IconFor(def) end }))
+            end
+        end
+        page:Wide(when)
+    end
 
     local display = page:Card("Display", 1)
     display:Add(Kit.Toggle(display, "Enabled", function() return cfg().enabled end, function(value)
