@@ -139,17 +139,21 @@ function evaluators.stone(state, def)
     state.icon, state.label, state.text = create.icon, def.title, "Create"
 end
 
+-- Seconds left at which a running Soulstone asks for the next one. Its own
+-- short lead, not cfg.expiringBuff: a new one is only needed as it ends.
+local SOULSTONE_LEAD = 5
+
 function evaluators.soulstone(state, def)
     local create = Spells[def.create]
     if not create.known then
         return
     end
-    local left = Sense.SoulstoneRemaining()
-    if left then
-        if left <= ns.cfg.expiringBuff then
+    local expires = Sense.SoulstoneExpires()
+    if expires then
+        if expires - GetTime() <= SOULSTONE_LEAD then
             state.show, state.status = true, "expiring"
             state.icon, state.label = create.icon, def.title
-            state.expires, state.duration, state.estimated = GetTime() + left, Spells.soulstoneBuff.duration, true
+            state.expires, state.duration, state.estimated = expires, Spells.soulstoneBuff.duration, true
         end
         return
     end
