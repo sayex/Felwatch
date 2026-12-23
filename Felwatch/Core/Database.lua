@@ -3,6 +3,11 @@ local _, ns = ...
 
 local DEFAULT_PROFILE = "Default"
 
+-- Where one reminder may show: everywhere, until something is switched off.
+local function Everywhere()
+    return { solo = true, party = true, raid = true, combat = true, nocombat = true }
+end
+
 -- Every setting lives in a profile. Missing keys are filled from here on
 -- load, so new settings appear in old profiles without a migration.
 ns.defaults = {
@@ -61,6 +66,13 @@ ns.defaults = {
         shards = true, pet = true,
         corruption = true, immolate = true, bane = true, curse = true, siphonLife = true,
         shadowTrance = true, decimation = true, amplifyCurse = true, felDomination = true,
+    },
+    -- When each reminder may show: with whom (solo, party, raid), and in or
+    -- out of combat. It takes both: the company you are in and the combat
+    -- state must each be on.
+    when = {
+        armor = Everywhere(), soulLink = Everywhere(), pet = Everywhere(),
+        healthstone = Everywhere(), soulstone = Everywhere(), weaponStone = Everywhere(),
     },
     -- The user's own wording for a tracker, by tracker id, in place of its
     -- name. Only the ones that were reworded are in here.

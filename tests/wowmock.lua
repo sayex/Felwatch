@@ -536,7 +536,7 @@ local function NewWorld()
         castTimesHidden = false, -- spells' cast times are secret
         channel = nil,          -- { spellId, start, finish } while the player channels
         gcd = nil,              -- { start, duration } of the global cooldown
-        combat = false, dead = false, mounted = false, taxi = false, resting = false, grouped = false,
+        combat = false, dead = false, mounted = false, taxi = false, resting = false, grouped = false, raid = false,
         instanceType = "none",
         spellNames = {}, knownSpells = {}, castTimes = {},
         auras = { player = {}, target = {} },
@@ -647,7 +647,8 @@ local function install()
     _G.IsMounted = function() return world.mounted end
     _G.UnitOnTaxi = function() return world.taxi end
     _G.IsResting = function() return world.resting end
-    _G.IsInGroup = function() return world.grouped end
+    _G.IsInGroup = function() return world.grouped or world.raid end
+    _G.IsInRaid = function() return world.raid end
     _G.UnitCreatureFamily = function(unit)
         if unit == "pet" and world.pet then return "Demon", world.pet.family end
         return nil
