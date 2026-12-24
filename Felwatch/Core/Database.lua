@@ -61,6 +61,9 @@ ns.defaults = {
         advice = true,        -- Wrack: what to cast in each window
         spells = { drainLife = true, drainSoul = true, wrack = true, healthFunnel = true, rainOfFire = true, hellfire = true },
     },
+    -- The summon list: whoever types 123 in party or raid chat. size is the
+    -- height of a row.
+    summons = { enabled = true, width = 160, size = 20, alpha = 1, x = 250, y = 200 },
     trackers = {
         armor = true, soulLink = true, healthstone = true, soulstone = true, weaponStone = true,
         shards = true, pet = true,
@@ -224,6 +227,8 @@ function ns.ResetPositions()
             group.x, group.y = base.x, base.y
         end
     end
-    ns.cfg.channel.x, ns.cfg.channel.y = ns.defaults.channel.x, ns.defaults.channel.y
+    for _, key in ipairs({ "channel", "summons" }) do
+        ns.cfg[key].x, ns.cfg[key].y = ns.defaults[key].x, ns.defaults[key].y
+    end
     ns:Fire("SETTINGS_CHANGED")
 end

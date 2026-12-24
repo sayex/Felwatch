@@ -234,6 +234,7 @@ ns:On("PLAYER_LOGIN", function()
     ns.Nightfall.Start()
     ns.Channel.Start()
     ns.Shards.Start()
+    ns.Summons.Start()
     ns.UI.Start()
     ns.ready = true
     ns.Setup.MaybeStart()

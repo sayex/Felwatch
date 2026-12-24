@@ -83,6 +83,7 @@ ns.Spells = {
     summonSuccubus = { en = "Summon Succubus", ids = { 712 }, role = "summon" },
     summonIncubus = { en = "Summon Incubus", ids = { 713 }, role = "summon" },
     summonFelhunter = { en = "Summon Felhunter", ids = { 691 }, role = "summon" },
+    ritualOfSummoning = { en = "Ritual of Summoning", ids = { 698 } },
 }
 
 for key, def in pairs(ns.Spells) do
@@ -217,6 +218,11 @@ ns.GroupInfo = {
 ns.ChannelInfo = {
     title = "Channel bar",
     hint = "Your channels, with where you can spend a global without losing a tick.",
+}
+
+ns.SummonsInfo = {
+    title = "Summons",
+    hint = "Who typed 123 in party or raid chat. Click a name to summon them.",
 }
 
 ns.TrackerDefs = {

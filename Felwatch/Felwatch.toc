@@ -19,6 +19,7 @@ Core\Trackers.lua
 Core\Nightfall.lua
 Core\Channel.lua
 Core\Shards.lua
+Core\Summons.lua
 UI\Theme.lua
 UI\Sounds.lua
 UI\Kit.lua
@@ -27,6 +28,7 @@ UI\Widget.lua
 UI\Engine.lua
 UI\Groups.lua
 UI\ChannelBar.lua
+UI\SummonList.lua
 UI\Options.lua
 UI\Setup.lua
 UI\Minimap.lua

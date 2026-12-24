@@ -30,7 +30,7 @@ local TILE_HEIGHT, TILE_GAP = 66, 10
 -- The sidebar's two sets of pages.
 local NAV = {
     { title = "Felwatch", pages = { "overview", "general", "profiles" } },
-    { title = "Frames", pages = { "reminders", "target", "procs", "status", "channel" } },
+    { title = "Frames", pages = { "reminders", "target", "procs", "status", "channel", "summons" } },
 }
 
 local frame
@@ -154,6 +154,8 @@ end
 local function GroupIcon(id)
     if id == "channel" then
         return ChannelIcon()
+    elseif id == "summons" then
+        return SpellIcon("ritualOfSummoning")
     end
     return id == "status" and ns.Sense.ShardIcon() or SpellIcon(GROUP_ICONS[id])
 end
@@ -202,7 +204,8 @@ local SHOWN_WHEN = { always = "always shown", combat = "in combat", nocombat = "
 
 -- One of the frames: what it is set to, and a way to its page.
 local function FrameRow(parent, id)
-    local info = id == "channel" and ns.ChannelInfo or ns.GroupInfo[id]
+    local channel, summons = id == "channel", id == "summons"
+    local info = channel and ns.ChannelInfo or summons and ns.SummonsInfo or ns.GroupInfo[id]
     local row = CreateFrame("Button", nil, parent)
     row:SetHeight(44)
     row.label = "Open " .. info.title
@@ -231,11 +234,12 @@ local function FrameRow(parent, id)
     end
 
     function row.Sync()
-        local channel = id == "channel"
-        local cfg = channel and ns.cfg.channel or ns.cfg.groups[id]
+        local cfg = channel and ns.cfg.channel or summons and ns.cfg.summons or ns.cfg.groups[id]
         local on, total
         if channel then
             on, total = CountChannels()
+        elseif summons then
+            on, total = 1, 1
         else
             on, total = CountTrackers(id)
         end
@@ -246,6 +250,8 @@ local function FrameRow(parent, id)
         elseif channel then
             summary:SetText(("%s, while you channel, %d of %d on"):format(Named(DIRECTION_CHOICES, cfg.direction),
                 on, total))
+        elseif summons then
+            summary:SetText("Whoever types 123, out of combat")
         else
             summary:SetText(("%s, %s, %d of %d on"):format(Named(STYLE_CHOICES, cfg.style),
                 SHOWN_WHEN[cfg.show] or cfg.show, on, total))
@@ -280,13 +286,13 @@ local function BuildOverview()
         tiles[1].Set(ns.Sense.ShardIcon(), "Soul Shards", tostring(shards), "in your bags")
         local on, total = CountTrackers()
         tiles[2].Set(SpellIcon("corruption"), "Trackers", ("%d / %d"):format(on, total), "switched on")
-        local shown = ns.cfg.channel.enabled and 1 or 0
+        local shown = (ns.cfg.channel.enabled and 1 or 0) + (ns.cfg.summons.enabled and 1 or 0)
         for _, id in ipairs(ns.GroupOrder) do
             if ns.cfg.groups[id].enabled then
                 shown = shown + 1
             end
         end
-        tiles[3].Set(SpellIcon("demonArmor"), "Frames", ("%d / %d"):format(shown, #ns.GroupOrder + 1), "switched on")
+        tiles[3].Set(SpellIcon("demonArmor"), "Frames", ("%d / %d"):format(shown, #ns.GroupOrder + 2), "switched on")
         tiles[4].Set("Interface\\Icons\\INV_Misc_Note_01", "Profile", ns.profileName or "", "in use", true)
     end
     page:Wide(row)
@@ -305,6 +311,7 @@ local function BuildOverview()
         frames:Add(FrameRow(frames, id), 2)
     end
     frames:Add(FrameRow(frames, "channel"), 2)
+    frames:Add(FrameRow(frames, "summons"), 2)
 
     local arrange = page:Card("Arrange", 2)
     arrange:Add(Kit.Note(arrange, "While this window is open every frame is outlined on screen with samples in it. "
@@ -572,6 +579,42 @@ local function BuildChannel()
 end
 
 ---------------------------------------------------------------------------
+-- The summon list
+---------------------------------------------------------------------------
+local function BuildSummons()
+    local info = ns.SummonsInfo
+    local page = NewPage("summons", info.title, info.hint, GroupIcon("summons"))
+    local cfg = function() return ns.cfg.summons end
+
+    local display = page:Card("Display", 1)
+    display:Add(Kit.Toggle(display, "Enabled", function() return cfg().enabled end, function(value)
+        cfg().enabled = value
+    end, { hint = "Once you have learned Ritual of Summoning." }))
+
+    local how = page:Card("How it works", 1)
+    how:Add(Kit.Note(how, "Anyone who types 123 in party or raid chat goes on the list. Click a name to target "
+        .. "them and cast Ritual of Summoning. They leave the list once the ritual has started; a cast that is "
+        .. "interrupted keeps them on it."))
+    how:Add(Kit.Note(how, "The cross beside a name takes that person off, and Clear all empties the list. Someone "
+        .. "who leaves the group goes by themselves."))
+    how:Add(Kit.Note(how, "The list is put away in combat, when nobody can be summoned, and comes back after the "
+        .. "fight."))
+
+    local size = page:Card("Size", 2)
+    size:Add(Kit.Slider(size, "Width", 120, 320, 10, function() return cfg().width end, function(value)
+        cfg().width = value
+    end), 8)
+    size:Add(Kit.Slider(size, "Row height", 14, 40, 1, function() return cfg().size end, function(value)
+        cfg().size = value
+    end), 8)
+    size:Add(Kit.Slider(size, "Opacity", 0.2, 1, 0.05, function() return cfg().alpha end, function(value)
+        cfg().alpha = value
+    end, Percent))
+
+    page:Layout()
+end
+
+---------------------------------------------------------------------------
 -- Profiles
 ---------------------------------------------------------------------------
 local function BuildProfiles()
@@ -732,6 +775,7 @@ local function Build()
         BuildGroup(id)
     end
     BuildChannel()
+    BuildSummons()
     BuildProfiles()
     BuildSidebar()
     BuildFooter()
