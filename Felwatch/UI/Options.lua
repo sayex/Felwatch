@@ -597,14 +597,17 @@ local function BuildSummons()
         .. "interrupted keeps them on it."))
     how:Add(Kit.Note(how, "The cross beside a name takes that person off, and Clear all empties the list. Someone "
         .. "who leaves the group goes by themselves."))
+    how:Add(Kit.Note(how, "This list is never locked. Whenever it is on screen, drag its header to move it, and the "
+        .. "grip under its bottom right corner to size it."))
     how:Add(Kit.Note(how, "The list is put away in combat, when nobody can be summoned, and comes back after the "
         .. "fight."))
 
+    local range = ns.SummonList
     local size = page:Card("Size", 2)
-    size:Add(Kit.Slider(size, "Width", 120, 320, 10, function() return cfg().width end, function(value)
+    size:Add(Kit.Slider(size, "Width", range.WIDTH[1], range.WIDTH[2], 10, function() return cfg().width end, function(value)
         cfg().width = value
     end), 8)
-    size:Add(Kit.Slider(size, "Row height", 14, 40, 1, function() return cfg().size end, function(value)
+    size:Add(Kit.Slider(size, "Row height", range.SIZE[1], range.SIZE[2], 1, function() return cfg().size end, function(value)
         cfg().size = value
     end), 8)
     size:Add(Kit.Slider(size, "Opacity", 0.2, 1, 0.05, function() return cfg().alpha end, function(value)
@@ -826,11 +829,13 @@ function Options.IsOpen()
     return frame ~= nil and frame:IsShown()
 end
 
-ns:Listen("SETTINGS_CHANGED", function()
+local function Refresh()
     if frame and frame:IsShown() then
         Restyle()
     end
-end)
+end
+ns:Listen("SETTINGS_CHANGED", Refresh)
+ns:Listen("SUMMONS_RESIZED", Refresh)
 
 ---------------------------------------------------------------------------
 -- Entry in the game's own AddOns settings list, and the addon compartment.

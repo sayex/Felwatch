@@ -6,6 +6,10 @@
 -- beside it takes them off the list. With nobody waiting, there is nothing
 -- on screen.
 --
+-- Unlike the other frames it is never locked. Whenever it is on screen its
+-- header drags it, and the grip under its bottom right corner sizes it:
+-- across for the width, down for the height of the rows and their text.
+--
 -- Nobody can be summoned in combat, so the list is put away for the fight.
 -- Whoever asks meanwhile is on it when it comes back.
 --
@@ -24,6 +28,7 @@ ns.SummonList = List
 
 local MAX_ROWS = 10       -- the rest are counted under the list, and move up
 local GAP = 1             -- pixels between rows
+local GRIP = 14           -- the grip's size
 local BACK_ALPHA = 0.72
 local GREY = { 0.62, 0.62, 0.62 }
 
@@ -33,8 +38,14 @@ local SAMPLES = {
     { name = "Tovik", class = "MAGE", sample = true },
 }
 
-local anchor, handle, body, titleText, clearButton, moreText
+-- How wide the list, and how high a row, can be made.
+List.WIDTH = { 120, 320 }
+List.SIZE = { 14, 40 }
+
+local anchor, handle, body, titleText, clearButton, moreText, grip
 local rows = {}
+local moving = false      -- the header is being dragged
+local resizing            -- how things stood when the grip was taken, while it is held
 
 local function Flat(parent, layer, alpha)
     local texture = parent:CreateTexture(nil, layer)
@@ -175,10 +186,99 @@ local function GetRow(index)
 end
 
 ---------------------------------------------------------------------------
+-- Moving and sizing it, at any time
+---------------------------------------------------------------------------
+local function StartMoving()
+    moving = true
+    anchor:StartMoving()
+end
+
+local function StopMoving()
+    if moving then
+        moving = false
+        anchor:StopMovingOrSizing()
+        ns.UI.SavePosition(anchor, ns.cfg.summons)
+    end
+end
+
+local function Within(range, value)
+    return max(range[1], min(range[2], floor(value + 0.5)))
+end
+
+-- Follows the mouse while the grip is held. The top left corner stays where
+-- it is; the place that is stored is the header's centre, so that shifts.
+local function Resize()
+    local cfg, from = ns.cfg.summons, resizing
+    if not from then
+        return
+    end
+    local scale = anchor:GetEffectiveScale()
+    local cursorX, cursorY = GetCursorPosition()
+    local width = Within(List.WIDTH, from.width + (cursorX - from.cursorX) / scale)
+    local size = Within(List.SIZE, from.size + (from.cursorY - cursorY) / scale / from.lines)
+    if width == cfg.width and size == cfg.size then
+        return
+    end
+    cfg.width, cfg.size = width, size
+    cfg.x = from.x + (width - from.width) / 2
+    cfg.y = from.y - (size - from.size) / 2
+    List.ApplySettings()
+end
+
+local function StartResizing()
+    local cfg = ns.cfg.summons
+    -- Where it really is: at the edge of the screen the game holds it back.
+    ns.UI.SavePosition(anchor, cfg)
+    local cursorX, cursorY = GetCursorPosition()
+    local lines = 1
+    for _, row in ipairs(rows) do
+        if row:IsShown() then
+            lines = lines + 1
+        end
+    end
+    resizing = {
+        cursorX = cursorX, cursorY = cursorY, lines = lines,
+        width = cfg.width, size = cfg.size, x = cfg.x, y = cfg.y,
+    }
+    grip.Paint()
+end
+
+local function StopResizing()
+    if resizing then
+        resizing = nil
+        ns.UI.SavePosition(anchor, ns.cfg.summons)
+        grip.Paint()
+        -- For the options window, if it is open. Not SETTINGS_CHANGED: that
+        -- sets up every frame again, and a fight may be what ended this.
+        ns:Fire("SUMMONS_RESIZED")
+    end
+end
+
+local function NewGrip()
+    grip = CreateFrame("Button", nil, body)
+    -- Above the outline drawn while the frames are arranged.
+    grip:SetFrameLevel(anchor:GetFrameLevel() + 24)
+    grip:SetSize(GRIP, GRIP)
+    local icon = grip:CreateTexture(nil, "ARTWORK")
+    icon:SetAllPoints()
+    local hovered = false
+    function grip.Paint()
+        icon:SetTexture(resizing and Media.gripDown or hovered and Media.gripHover or Media.gripUp)
+    end
+    grip:SetScript("OnEnter", function() hovered = true; grip.Paint() end)
+    grip:SetScript("OnLeave", function() hovered = false; grip.Paint() end)
+    grip:SetScript("OnMouseDown", StartResizing)
+    grip:SetScript("OnMouseUp", StopResizing)
+    grip:SetScript("OnHide", StopResizing)
+    grip:SetScript("OnUpdate", Resize)
+    grip.Paint()
+end
+
+---------------------------------------------------------------------------
 -- Building it
 ---------------------------------------------------------------------------
 function List.Create()
-    rows = {}
+    rows, moving, resizing = {}, false, nil
     -- The anchor is the header. The rows hang under it, so the list grows
     -- down and its place does not depend on how many are waiting.
     anchor = CreateFrame("Frame", "FelwatchSummons", UIParent)
@@ -191,6 +291,10 @@ function List.Create()
     body = CreateFrame("Frame", nil, anchor)
     body:SetFrameLevel(anchor:GetFrameLevel() + 1)
     body:SetAllPoints()
+    body:EnableMouse(true)
+    body:RegisterForDrag("LeftButton")
+    body:SetScript("OnDragStart", StartMoving)
+    body:SetScript("OnDragStop", StopMoving)
     local back = Flat(body, "BACKGROUND", BACK_ALPHA)
     back:SetAllPoints()
     titleText = Label(body, "LEFT")
@@ -213,6 +317,8 @@ function List.Create()
     clearButton:SetScript("OnLeave", function() clearButton.Paint(false) end)
     clearButton:SetScript("OnClick", function() ns.Summons.Clear() end)
 
+    NewGrip()
+
     handle = ns.UI.NewHandle(anchor, function() return ns.cfg.summons end)
     handle:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, 0)
 
@@ -220,6 +326,7 @@ function List.Create()
     -- For the tests, and for a look with /fstack.
     List.parts = {
         body = body, rows = rows, title = titleText, clear = clearButton, more = moreText, handle = handle,
+        grip = grip,
     }
     ns:Listen("SUMMONS_CHANGED", List.Update)
 end
@@ -286,16 +393,24 @@ function List.Update()
         rows[index]:Hide()
     end
     titleText:SetText(("%s (%d)"):format(ns.SummonsInfo.title, #list))
+    if count == 0 then
+        -- Going off screen in the middle of a drag: it stays where it got to.
+        StopMoving()
+        StopResizing()
+    end
 
+    -- The grip goes under the last row, with the line about the rest.
     local height = (count + 1) * (cfg.size + GAP)
+    grip:ClearAllPoints()
+    grip:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", 0, -height)
     local more = #list - count
     moreText:SetShown(more > 0)
     if more > 0 then
         moreText:SetText(("and %d more"):format(more))
         moreText:ClearAllPoints()
         moreText:SetPoint("TOPLEFT", anchor, "TOPLEFT", 5, -height - 2)
-        height = height + cfg.size
     end
+    height = height + (more > 0 and max(GRIP, cfg.size) or GRIP)
     -- The whole list stays on screen, not only its header.
     anchor:SetClampRectInsets(0, 0, 0, cfg.size - height)
     handle:SetSize(cfg.width, height)

@@ -109,7 +109,14 @@ The list is for use out of combat. It is put away for a fight and comes back aft
 
 Felwatch knows that the ritual has started, not whether it was finished. If nobody helps at the portal and it fails, the person has to type 123 again. Nor does it know of summons by another Warlock; use the cross for those.
 
-It is on to begin with, once you have learned Ritual of Summoning. Its page in the options switches it off and sets its width, row height and opacity, and it moves like the other frames.
+It is on to begin with, once you have learned Ritual of Summoning. Its page in the options switches it off and sets its width, row height and opacity.
+
+**Moving and sizing it.** The list is never locked, unlike the other frames. Whenever it is on screen:
+
+- drag its header ("Summons") to move it;
+- drag the grip under its bottom right corner to size it: across for the width, down for the height of the rows and their text.
+
+It stays where you put it, at the size you made it.
 
 ## Soul Shard limit
 
@@ -159,6 +166,8 @@ Every group appears with sample content and a labelled outline. Drag each one wh
 ```
 
 `/fw reset` puts every frame back in its default position.
+
+The [summon list](#summon-list) needs none of this: it can be moved and sized whenever it is on screen.
 
 ## Commands
 
