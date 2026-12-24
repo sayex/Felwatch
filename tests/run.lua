@@ -2932,6 +2932,105 @@ test("summons: samples while the frames are arranged, and its place is kept", fu
     equal(ns.cfg.summons.x, ns.defaults.summons.x, "position reset")
 end)
 
+test("summons: moved by its header and sized by its grip whenever it is on screen", function()
+    local ns, world = boot()
+    equal(ns.cfg.locked, true, "the frames are locked")
+    Mock.SetGroup("party", { JAINA, ANDUIN, VARIAN })
+    Mock.Say("PARTY", JAINA, "123")
+    Mock.Say("PARTY", ANDUIN, "123")
+    local list, cfg = ns.SummonList, ns.cfg.summons
+    local body, grip = list.parts.body, list.parts.grip
+    check(not list.parts.handle:IsShown() and grip:IsVisible(), "no outline, but a grip")
+
+    body.scripts.OnDragStart(body)
+    check(list.anchor.moving, "the header drags it")
+    list.anchor.dragged = { 683 - 200, 384 + 60 }
+    body.scripts.OnDragStop(body)
+    equal(cfg.x, -200, "saved x")
+    equal(cfg.y, 60, "saved y")
+
+    -- From here on the cursor moves the grip: 40 to the right, 30 down over
+    -- three lines, the header and two rows.
+    local function drag(x, y)
+        world.cursor = { 700, 300 }
+        grip.scripts.OnMouseDown(grip)
+        world.cursor = { 700 + x, 300 - y }
+        Mock.Advance(0.1)
+    end
+    drag(40, 30)
+    equal(cfg.width, 200, "wider")
+    equal(cfg.size, 30, "higher rows")
+    equal(list.parts.rows[1].width, 200, "the rows follow at once")
+    equal(list.parts.rows[2].height, 30, "in height too")
+    grip.scripts.OnMouseUp(grip)
+    equal(cfg.x - cfg.width / 2, -200 - 160 / 2, "the left edge stays put")
+    equal(cfg.y + cfg.size / 2, 60 + 20 / 2, "and so does the top")
+    world.cursor = { 900, 100 }
+    Mock.Advance(0.1)
+    equal(cfg.width, 200, "let go, it no longer follows the mouse")
+
+    drag(2000, 2000)
+    grip.scripts.OnMouseUp(grip)
+    equal(cfg.width, 320, "no wider than this")
+    equal(cfg.size, 40, "nor higher")
+    drag(-2000, -2000)
+    grip.scripts.OnMouseUp(grip)
+    equal(cfg.width, 120, "no narrower than this")
+    equal(cfg.size, 14, "nor lower")
+
+    -- A fight puts the list away with the grip still held.
+    drag(20, 0)
+    local setups = 0
+    ns:Listen("SETTINGS_CHANGED", function() setups = setups + 1 end)
+    Mock.SetCombat(true)
+    settle()
+    equal(setups, 0, "the other frames are not set up again in a fight")
+    world.cursor = { 1200, 300 }
+    Mock.SetCombat(false)
+    settle()
+    check(list.anchor:IsShown(), "back after the fight")
+    equal(cfg.width, 140, "at the size it had reached")
+    -- And with the header held.
+    body.scripts.OnDragStart(body)
+    list.anchor.dragged = { 683 + 10, 384 + 20 }
+    list.parts.clear:Click()
+    check(not list.anchor.moving, "emptied in the middle of a drag, it is let go")
+    equal(cfg.x, 10, "where it had got to")
+
+    -- Kept for the next session.
+    ns = boot({ saved = FelwatchDB })
+    equal(ns.cfg.summons.width, 140, "size kept")
+    equal(ns.cfg.summons.x, 10, "place kept")
+end)
+
+test("summons: sized under the overall scale, and with the options window open", function()
+    local ns, world = boot()
+    ns.cfg.scale = 2
+    ns:Fire("SETTINGS_CHANGED")
+    SlashCmdList.FELWATCH("")
+    for index = 1, #Mock.frames do
+        if rawget(Mock.frames[index], "label") == "Open Summons" then
+            Mock.frames[index]:Click()
+        end
+    end
+    settle()
+    local list = ns.SummonList
+    local grip = list.parts.grip
+    check(grip:GetFrameLevel() > list.parts.handle:GetFrameLevel(), "the grip is above the outline")
+    world.cursor = { 700, 300 }
+    grip.scripts.OnMouseDown(grip)
+    world.cursor = { 740, 300 }
+    Mock.Advance(0.1)
+    grip.scripts.OnMouseUp(grip)
+    equal(ns.cfg.summons.width, 180, "40 pixels are 20 at twice the size")
+    local shown = false
+    for index = 1, #Mock.frames do
+        local slider = Mock.frames[index]
+        shown = shown or (slider.kind == "Slider" and slider.value == 180 and slider.maxValue == 320)
+    end
+    check(shown, "the options follow")
+end)
+
 test("debug command reports the state", function()
     local ns = boot()
     Mock.SetCombat(true, true)
