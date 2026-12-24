@@ -14,6 +14,10 @@ ns.Media = {
     circle = "Interface\\CharacterFrame\\TempPortraitAlphaMask",
     bar = "Interface\\TargetingFrame\\UI-StatusBar",
     question = "Interface\\Icons\\INV_Misc_QuestionMark",
+    -- The corner grip of the game's own chat windows.
+    gripUp = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up",
+    gripHover = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight",
+    gripDown = "Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down",
     -- White shapes, tinted.
     round2 = MEDIA .. "Round2.tga",
     round4 = MEDIA .. "Round4.tga",
