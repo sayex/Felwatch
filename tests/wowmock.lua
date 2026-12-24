@@ -59,6 +59,7 @@ VALID.Frame = set([[
     SetToplevel EnableMouse SetMovable SetClampedToScreen RegisterForDrag StartMoving
     StopMovingOrSizing SetID SetClipsChildren EnableMouseWheel SetClampRectInsets SetHitRectInsets
     EnableKeyboard IsKeyboardEnabled SetPropagateKeyboardInput GetPropagateKeyboardInput
+    SetAttribute GetAttribute
 ]], REGION)
 -- Blizzard_AuraContainer: displays the game fills in by itself.
 VALID.AuraContainer = set([[
@@ -475,14 +476,72 @@ function Methods:AddAuraShownAnimation(group)
 end
 function Methods:StartMoving() self.moving = true end
 function Methods:StopMovingOrSizing() self.moving = false end
+function Methods:SetAttribute(name, value)
+    assert(type(name) == "string", "SetAttribute needs a name")
+    assert(not IsSecret(value), "a secret value cannot be an attribute here")
+    self.attributes = rawget(self, "attributes") or {}
+    self.attributes[name] = value
+end
+function Methods:GetAttribute(name)
+    local attributes = rawget(self, "attributes")
+    return attributes and attributes[name]
+end
+function Methods:SetClampRectInsets(left, right, top, bottom)
+    assert(type(left) == "number" and type(right) == "number" and type(top) == "number" and type(bottom) == "number",
+        "SetClampRectInsets needs four numbers")
+    self.clampInsets = { left, right, top, bottom }
+end
+-- A click of the left button, as it is let go.
 function Methods:Click()
-    local handler = self.scripts.OnClick
-    if handler then handler(self, "LeftButton") end
+    for _, name in ipairs({ "PreClick", "OnClick", "PostClick" }) do
+        local handler = self.scripts[name]
+        if handler then handler(self, "LeftButton", false) end
+    end
+end
+
+-- The game running a macro for the player: only what Felwatch uses of it.
+local function runMacro(text)
+    local world = Mock.world
+    for line in text:gmatch("[^\n]+") do
+        local unit = line:match("^/target %[@(%w+)%]$")
+        local spell = line:match("^/cast (.+)$")
+        if unit then
+            local member = Mock.Member(unit)
+            assert(member, "/target on a unit that is not there: " .. unit)
+            Mock.SetTarget({ guid = member.guid, hostile = false, auras = {} })
+        elseif spell then
+            Mock.casts[#Mock.casts + 1] = { spell = spell, target = world.target and world.target.guid }
+        else
+            error("the mock does not know the macro line " .. line)
+        end
+    end
 end
 
 local TEMPLATES = {
     CooldownFrameTemplate = true, CustomAuraContainerTemplate = true,
     DisableUntrustedLayoutScriptsTemplate = true,
+    -- Blizzard_FrameXML/SecureTemplates.xml and .lua: acts out of combat
+    -- only, and on key down or up by an attribute or else by the player's
+    -- setting (on key down, unless they changed it).
+    InsecureActionButtonTemplate = function(button)
+        button.scripts.OnClick = function(self, _, down)
+            if Mock.world.combat then
+                return
+            end
+            local onDown = Methods.GetAttribute(self, "useOnKeyDown")
+            if onDown == nil then
+                onDown = Mock.world.actOnKeyDown
+            end
+            if down ~= onDown then
+                return
+            end
+            assert(Methods.GetAttribute(self, "type") == "macro", "the mock's action buttons only run macros")
+            local text = Methods.GetAttribute(self, "macrotext")
+            if text then
+                runMacro(text)
+            end
+        end
+    end,
 }
 
 local function CreateFrame(kind, name, parent, template)
@@ -501,6 +560,9 @@ local function CreateFrame(kind, name, parent, template)
     if name then
         _G[name] = frame
     end
+    if type(TEMPLATES[template]) == "function" then
+        TEMPLATES[template](frame)
+    end
     return frame
 end
 
@@ -516,6 +578,7 @@ local EVENTS = set [[
     ADDON_RESTRICTION_STATE_CHANGED SPELL_ACTIVATION_OVERLAY_GLOW_SHOW SPELL_ACTIVATION_OVERLAY_GLOW_HIDE
     UNIT_SPELLCAST_CHANNEL_START UNIT_SPELLCAST_CHANNEL_UPDATE UNIT_SPELLCAST_CHANNEL_STOP
     SPELL_ACTIVATION_OVERLAY_SHOW SPELL_ACTIVATION_OVERLAY_HIDE
+    CHAT_MSG_PARTY CHAT_MSG_PARTY_LEADER CHAT_MSG_RAID CHAT_MSG_RAID_LEADER UNIT_SPELLCAST_START
 ]]
 
 local function NewWorld()
@@ -537,6 +600,9 @@ local function NewWorld()
         channel = nil,          -- { spellId, start, finish } while the player channels
         gcd = nil,              -- { start, duration } of the global cooldown
         combat = false, dead = false, mounted = false, taxi = false, resting = false, grouped = false, raid = false,
+        members = {},           -- the others in the group: { guid, name, surname, class }
+        chatHidden = false,     -- chat messages are secret
+        actOnKeyDown = true,    -- the player's setting for action buttons
         instanceType = "none",
         spellNames = {}, knownSpells = {}, castTimes = {},
         auras = { player = {}, target = {} },
@@ -562,6 +628,23 @@ local function unitAuras(unit)
     local world = Mock.world
     world.auras[unit] = world.auras[unit] or {}
     return world.auras[unit]
+end
+
+-- The group member a unit stands for, or nil. You are the first of the raid
+-- units and none of the party units.
+function Mock.Member(unit)
+    local world = Mock.world
+    local kind, index = unit:match("^(%a+)(%d+)$")
+    index = tonumber(index)
+    if kind == "party" and world.grouped and not world.raid then
+        return index <= 4 and world.members[index] or nil
+    elseif kind == "raid" and world.raid then
+        if index == 1 then
+            return { guid = "Player-1-00000001", name = "Tester", class = "WARLOCK" }
+        end
+        return world.members[index - 1]
+    end
+    return nil
 end
 
 local function install()
@@ -614,10 +697,24 @@ local function install()
         RegisterAddOnCategory = function() end,
     }
 
-    _G.UnitClass = function() return "Warlock", world.class, 9 end
-    _G.UnitName = function(unit) return unit == "player" and "Tester" or nil end
+    _G.UnitClass = function(unit)
+        local member = Mock.Member(unit)
+        if member then return member.class, member.class, 0 end
+        return "Warlock", world.class, 9
+    end
+    _G.UnitName = function(unit)
+        local member = Mock.Member(unit)
+        if member then return member.name, member.surname end
+        return unit == "player" and "Tester" or nil
+    end
+    _G.RAID_CLASS_COLORS = {
+        WARLOCK = { r = 0.53, g = 0.53, b = 0.93 }, MAGE = { r = 0.25, g = 0.78, b = 0.92 },
+        PRIEST = { r = 1, g = 1, b = 1 }, WARRIOR = { r = 0.78, g = 0.61, b = 0.43 },
+    }
     _G.UnitGUID = function(unit)
         if unit == "player" then return "Player-1-00000001" end
+        local member = Mock.Member(unit)
+        if member then return member.guid end
         if unit == "target" and world.target then
             if world.hideIdentity then return Mock.Secret(world.target.guid) end
             return world.target.guid
@@ -649,6 +746,9 @@ local function install()
     _G.IsResting = function() return world.resting end
     _G.IsInGroup = function() return world.grouped or world.raid end
     _G.IsInRaid = function() return world.raid end
+    _G.GetNumGroupMembers = function()
+        return (world.grouped or world.raid) and (world.memberCount or #world.members + 1) or 0
+    end
     _G.UnitCreatureFamily = function(unit)
         if unit == "pet" and world.pet then return "Demon", world.pet.family end
         return nil
@@ -883,7 +983,7 @@ function Mock.Reset()
     Mock.registered = {}
     Mock.knownEvents = EVENTS
     Mock.chat, Mock.sounds, Mock.errors = {}, {}, {}
-    Mock.deleted, Mock.blocked = {}, {}
+    Mock.deleted, Mock.blocked, Mock.casts = {}, {}, {}
     Mock.keysToGame, Mock.swallowed = {}, {}
     Mock.world = NewWorld()
     install()
@@ -1083,6 +1183,27 @@ end
 
 function Mock.Cast(spellId)
     Mock.Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-0-0", spellId)
+end
+
+-- A cast with a cast time begins.
+function Mock.StartCast(spellId)
+    Mock.Fire("UNIT_SPELLCAST_START", "player", "Cast-0-0", spellId)
+end
+
+-- The player's group: "party" or "raid" and the others in it, or nothing.
+function Mock.SetGroup(kind, members)
+    local world = Mock.world
+    world.grouped, world.raid = kind ~= nil, kind == "raid"
+    world.members = members or {}
+    Mock.Fire("GROUP_ROSTER_UPDATE")
+end
+
+-- Someone says something in party or raid chat ("PARTY", "RAID_LEADER").
+function Mock.Say(channel, member, text)
+    local hide = Mock.world.chatHidden and Mock.Secret or function(value) return value end
+    local sender = member.surname and (member.name .. " " .. member.surname) or member.name
+    Mock.Fire("CHAT_MSG_" .. channel, hide(text), hide(sender), "", "", hide(sender), "", 0, 0, "", 0, 1,
+        hide(member.guid), hide(0), false)
 end
 
 function Mock.SetTarget(target)
