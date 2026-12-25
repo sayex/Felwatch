@@ -745,6 +745,16 @@ local function install()
     _G.IsMounted = function() return world.mounted end
     _G.UnitOnTaxi = function() return world.taxi end
     _G.IsResting = function() return world.resting end
+    -- How far group members are from you: "near", "view" or out of sight.
+    _G.UnitInRange = function(unit)
+        local guid = UnitGUID(unit)
+        local near = world.distance ~= nil and world.distance[guid] == "near"
+        if world.rangeHidden then return Mock.Secret(near), Mock.Secret(true) end
+        return near, guid ~= nil
+    end
+    _G.UnitIsVisible = function(unit)
+        return world.distance ~= nil and world.distance[UnitGUID(unit)] ~= nil
+    end
     -- 0 none, 1 waiting for an answer, 2 accepted, 3 declined.
     _G.C_IncomingSummon = {
         IncomingSummonStatus = function(unit)
