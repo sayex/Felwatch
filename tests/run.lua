@@ -2824,6 +2824,55 @@ test("summons: a summon from your own action bar counts, other spells do not", f
     equal(summonList(ns), "Jaina Proudmoore", "the target of the summon is off the list")
 end)
 
+test("summons: someone summoned by another Warlock is off the list", function()
+    local ns = boot()
+    Mock.SetGroup("raid", { ANDUIN, VARIAN, JAINA })
+    for _, member in ipairs({ ANDUIN, VARIAN, JAINA }) do
+        Mock.Say("RAID", member, "123")
+    end
+    Mock.SetSummon("raid3", 1)
+    equal(summonList(ns), "Anduin, Jaina Proudmoore", "off once the summon reaches them, the others stay")
+    equal(#Mock.casts, 0, "without a cast of yours")
+
+    Mock.SetSummon("raid3", 3)
+    Mock.Say("RAID", VARIAN, "123")
+    equal(#ns.Summons.queue, 3, "declined and asked again: listed again")
+    Mock.Fire("INCOMING_SUMMON_CHANGED", "raid3")
+    Mock.SetSummon("raid3", 0)
+    equal(#ns.Summons.queue, 3, "an old summon does not take them off")
+    Mock.SetSummon("raid3", 1)
+    equal(#ns.Summons.queue, 2, "a new one does")
+
+    C_IncomingSummon = false
+    Mock.Fire("INCOMING_SUMMON_CHANGED", "raid2")
+    equal(#ns.Summons.queue, 2, "a client that cannot tell drops nobody")
+end)
+
+test("summons: someone who makes it to you is off the list", function()
+    local ns = boot()
+    Mock.SetGroup("raid", { ANDUIN, VARIAN, JAINA })
+    for _, member in ipairs({ ANDUIN, VARIAN, JAINA }) do
+        Mock.Say("RAID", member, "123")
+    end
+    Mock.Advance(10)
+    equal(#ns.Summons.queue, 3, "far away: everyone stays")
+
+    Mock.world.distance = { [VARIAN.guid] = "near", [ANDUIN.guid] = "view" }
+    Mock.Advance(2)
+    Mock.world.distance[VARIAN.guid] = nil
+    Mock.Advance(2)
+    Mock.world.distance[VARIAN.guid] = "near"
+    Mock.Advance(2)
+    equal(#ns.Summons.queue, 3, "flying past, even twice, is not arriving")
+    Mock.Advance(2)
+    equal(summonList(ns), "Anduin, Jaina Proudmoore", "near you for a while: off; in view is not near")
+
+    Mock.world.rangeHidden = true
+    Mock.Advance(4)
+    equal(summonList(ns), "Jaina Proudmoore", "range hidden, as in an instance: in view will do")
+    equal(#Mock.errors, 0, "without an error")
+end)
+
 test("summons: people can be taken off one at a time or all at once, or by leaving", function()
     local ns = boot()
     Mock.SetGroup("raid", { ANDUIN, VARIAN, JAINA })
