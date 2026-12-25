@@ -579,6 +579,7 @@ local EVENTS = set [[
     UNIT_SPELLCAST_CHANNEL_START UNIT_SPELLCAST_CHANNEL_UPDATE UNIT_SPELLCAST_CHANNEL_STOP
     SPELL_ACTIVATION_OVERLAY_SHOW SPELL_ACTIVATION_OVERLAY_HIDE
     CHAT_MSG_PARTY CHAT_MSG_PARTY_LEADER CHAT_MSG_RAID CHAT_MSG_RAID_LEADER UNIT_SPELLCAST_START
+    INCOMING_SUMMON_CHANGED
 ]]
 
 local function NewWorld()
@@ -744,6 +745,13 @@ local function install()
     _G.IsMounted = function() return world.mounted end
     _G.UnitOnTaxi = function() return world.taxi end
     _G.IsResting = function() return world.resting end
+    -- 0 none, 1 waiting for an answer, 2 accepted, 3 declined.
+    _G.C_IncomingSummon = {
+        IncomingSummonStatus = function(unit)
+            local guid = UnitGUID(unit)
+            return guid and world.summonStatus and world.summonStatus[guid] or 0
+        end,
+    }
     _G.IsInGroup = function() return world.grouped or world.raid end
     _G.IsInRaid = function() return world.raid end
     _G.GetNumGroupMembers = function()
@@ -1196,6 +1204,14 @@ function Mock.SetGroup(kind, members)
     world.grouped, world.raid = kind ~= nil, kind == "raid"
     world.members = members or {}
     Mock.Fire("GROUP_ROSTER_UPDATE")
+end
+
+-- A summon for a group member, from anyone: 1 waiting, 2 accepted, 3 declined.
+function Mock.SetSummon(unit, status)
+    local world = Mock.world
+    world.summonStatus = world.summonStatus or {}
+    world.summonStatus[UnitGUID(unit)] = status
+    Mock.Fire("INCOMING_SUMMON_CHANGED", unit)
 end
 
 -- Someone says something in party or raid chat ("PARTY", "RAID_LEADER").
