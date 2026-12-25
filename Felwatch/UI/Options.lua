@@ -596,7 +596,7 @@ local function BuildSummons()
         .. "them and cast Ritual of Summoning. They leave the list once the ritual has started; a cast that is "
         .. "interrupted keeps them on it."))
     how:Add(Kit.Note(how, "The cross beside a name takes that person off, and Clear all empties the list. Someone "
-        .. "who leaves the group goes by themselves."))
+        .. "who leaves the group, or is summoned by another Warlock, goes by themselves."))
     how:Add(Kit.Note(how, "This list is never locked. Whenever it is on screen, drag its header to move it, and the "
         .. "grip under its bottom right corner to size it."))
     how:Add(Kit.Note(how, "The list is put away in combat, when nobody can be summoned, and comes back after the "

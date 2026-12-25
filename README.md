@@ -101,13 +101,14 @@ When someone in your group types `123` in party or raid chat, their name goes on
 
 - **Click a name** to target that person and cast Ritual of Summoning on them. They leave the list once the ritual has started. If the cast is interrupted or refused, they stay on it, so you can click again. A summon you cast on them from your own action bar counts too.
 - **The cross** beside a name takes that one person off, and **Clear all** in the header empties the list.
+- **Summoned by someone else?** They are taken off as soon as the game asks them to accept the summon, so two Warlocks can work through the same requests.
 - Someone who leaves the group is taken off by themselves. Someone who asks twice is listed once, and anyone can ask again after their summon.
 
 The message has to start with 123 as a number of its own: `123`, `123 pls` and `+123` count, while `1234` and "type 123 for a summon" do not. Your own messages are ignored. With more than ten people waiting, the list shows the first ten and counts the rest.
 
 The list is for use out of combat. It is put away for a fight and comes back after it, with whoever asked in the meantime. During a boss fight and in PvP the game can hide chat from addons, and a 123 typed then is missed: that person has to type it again.
 
-Felwatch knows that the ritual has started, not whether it was finished. If nobody helps at the portal and it fails, the person has to type 123 again. Nor does it know of summons by another Warlock; use the cross for those.
+Felwatch knows that the ritual has started, not whether it was finished. If nobody helps at the portal and it fails, the person has to type 123 again. A summon by another Warlock is only noticed once it reaches the person, not while it is still being cast.
 
 It is on to begin with, once you have learned Ritual of Summoning. Its page in the options switches it off and sets its width, row height and opacity.
 
