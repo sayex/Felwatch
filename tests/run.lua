@@ -2824,6 +2824,30 @@ test("summons: a summon from your own action bar counts, other spells do not", f
     equal(summonList(ns), "Jaina Proudmoore", "the target of the summon is off the list")
 end)
 
+test("summons: someone summoned by another Warlock is off the list", function()
+    local ns = boot()
+    Mock.SetGroup("raid", { ANDUIN, VARIAN, JAINA })
+    for _, member in ipairs({ ANDUIN, VARIAN, JAINA }) do
+        Mock.Say("RAID", member, "123")
+    end
+    Mock.SetSummon("raid3", 1)
+    equal(summonList(ns), "Anduin, Jaina Proudmoore", "off once the summon reaches them, the others stay")
+    equal(#Mock.casts, 0, "without a cast of yours")
+
+    Mock.SetSummon("raid3", 3)
+    Mock.Say("RAID", VARIAN, "123")
+    equal(#ns.Summons.queue, 3, "declined and asked again: listed again")
+    Mock.Fire("INCOMING_SUMMON_CHANGED", "raid3")
+    Mock.SetSummon("raid3", 0)
+    equal(#ns.Summons.queue, 3, "an old summon does not take them off")
+    Mock.SetSummon("raid3", 1)
+    equal(#ns.Summons.queue, 2, "a new one does")
+
+    C_IncomingSummon = false
+    Mock.Fire("INCOMING_SUMMON_CHANGED", "raid2")
+    equal(#ns.Summons.queue, 2, "a client that cannot tell drops nobody")
+end)
+
 test("summons: people can be taken off one at a time or all at once, or by leaving", function()
     local ns = boot()
     Mock.SetGroup("raid", { ANDUIN, VARIAN, JAINA })
