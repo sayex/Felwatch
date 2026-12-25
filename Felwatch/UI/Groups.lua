@@ -48,6 +48,7 @@ function ns.SetArranging(reason, on)
             UI.groups[id]:ApplyHandle()
         end
         ns.ChannelBar.ApplyHandle()
+        ns.SummonList.ApplyHandle()
     end
     ns:RequestRefresh()
 end
@@ -335,6 +336,7 @@ function UI.ApplySettings()
         UI.groups[id]:ApplySettings()
     end
     ns.ChannelBar.ApplySettings()
+    ns.SummonList.ApplySettings()
     -- Unlocked frames always carry sample content and an outline, so they
     -- can be seen and moved.
     ns.SetPreview("unlock", not ns.cfg.locked)
@@ -346,6 +348,7 @@ function UI.Update()
         UI.groups[id]:Update()
     end
     ns.ChannelBar.Update()
+    ns.SummonList.Update()
 end
 
 local function TickAll()
@@ -374,6 +377,7 @@ function UI.Start()
         UI.groups[id] = NewGroup(id)
     end
     ns.ChannelBar.Create()
+    ns.SummonList.Create()
     UI.started = true
     UI.ApplySettings()
 
