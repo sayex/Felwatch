@@ -213,6 +213,7 @@ end)
 function ns.Refresh()
     ns.Sense.Update()
     ns.Trackers.Evaluate()
+    ns.Summons.Update()
     ns.UI.Update()
 end
 

@@ -5,6 +5,8 @@
 -- that person and casts Ritual of Summoning. They leave the list when:
 --   - your Ritual of Summoning on them goes off, from the list or from your
 --     own action bar. A cast that is interrupted or refused keeps them on it;
+--   - a summon by anyone else reaches them, and the game asks them to accept;
+--   - they have made it to you by themselves;
 --   - you take them off, one at a time or all at once;
 --   - they leave the group.
 --
@@ -17,7 +19,7 @@
 -- message Felwatch cannot read is passed over.
 local _, ns = ...
 
-local Plain, Try, Read = ns.Plain, ns.Try, ns.Read
+local Plain, Try, Read, IsSecret = ns.Plain, ns.Try, ns.Read, ns.IsSecret
 
 local Summons = { queue = {} }
 ns.Summons = Summons
@@ -26,6 +28,12 @@ local SPELL = "ritualOfSummoning"
 -- 123 at the start of a message, as a number of its own: "123", "123 pls"
 -- and "+123!" count; "1234", "123g" and "type 123 for a summon" do not.
 local REQUEST = "^[%s%p]*123%f[%W]"
+
+-- Enum.SummonStatus.Pending: the game is asking them to accept a summon.
+local PENDING = 1
+-- Seconds someone has to be near you to count as arrived, rather than as
+-- flying past.
+local ARRIVED = 3
 
 local aimed            -- GUID of whoever the summon being cast is for
 local castBegun = false -- it has a cast time, and that has started
@@ -162,6 +170,36 @@ local function OnRoster()
     end
 end
 
+-- Whether a group member is near you: within some 40 yards. In instances the
+-- game can hide that from addons; there it goes by whether they are in view,
+-- which is some 100 yards and never someone outside.
+local function IsNear(unit)
+    local inRange, checked = Try(UnitInRange, unit)
+    if IsSecret(inRange) or IsSecret(checked) then
+        return Read(UnitIsVisible, unit) == true
+    end
+    return checked == true and inRange == true
+end
+
+-- Runs with the refresh loop: takes off whoever has come to you.
+function Summons.Update()
+    if #Summons.queue == 0 then
+        return
+    end
+    local now = GetTime()
+    for index = #Summons.queue, 1, -1 do
+        local entry = Summons.queue[index]
+        local unit = Summons.UnitFor(entry.guid)
+        if not (unit and IsNear(unit)) then
+            entry.nearSince = nil
+        elseif not entry.nearSince then
+            entry.nearSince = now
+        elseif now - entry.nearSince >= ARRIVED then
+            Summons.Remove(entry.guid)
+        end
+    end
+end
+
 ---------------------------------------------------------------------------
 -- Summoning
 ---------------------------------------------------------------------------
@@ -215,12 +253,28 @@ local function OnCastDone(_, _, _, spellID)
     end
 end
 
+-- A summon has reached someone, whichever Warlock it came from. Only a
+-- waiting one counts: the game goes on reporting an answered summon for a
+-- while, and whoever declined may well have asked again since.
+local function OnIncomingSummon(_, unit)
+    unit = Plain(unit)
+    if not unit or #Summons.queue == 0 then
+        return
+    end
+    local status = C_IncomingSummon and Read(C_IncomingSummon.IncomingSummonStatus, unit)
+    local guid = status == PENDING and Read(UnitGUID, unit)
+    if guid then
+        Summons.Remove(guid)
+    end
+end
+
 ---------------------------------------------------------------------------
 function Summons.Start()
     for _, event in ipairs({ "CHAT_MSG_PARTY", "CHAT_MSG_PARTY_LEADER", "CHAT_MSG_RAID", "CHAT_MSG_RAID_LEADER" }) do
         ns:On(event, OnChat)
     end
     ns:On("GROUP_ROSTER_UPDATE", OnRoster)
+    ns:On("INCOMING_SUMMON_CHANGED", OnIncomingSummon)
     ns:OnUnit("UNIT_SPELLCAST_START", "player", nil, OnCastStart)
     ns:OnUnit("UNIT_SPELLCAST_SUCCEEDED", "player", nil, OnCastDone)
     ns:Listen("SETTINGS_CHANGED", function()
