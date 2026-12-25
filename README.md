@@ -6,7 +6,7 @@ Felwatch keeps the things a Warlock has to maintain in view: armor, demon, stone
 
 It was built for the combat addon restrictions of the modern client, so it keeps working in combat, in battlegrounds and in the open world. See [How it works in combat](#how-it-works-in-combat).
 
-> **Status: 0.7.0, an early release.** Felwatch runs in WoW: Forever, and its logic is covered by automated tests against a simulated client. It has seen little real play so far, especially in combat. Expect rough edges, and please report them with the output of `/fw debug`.
+> **Status: 0.8.0, an early release.** Felwatch runs in WoW: Forever, and its logic is covered by automated tests against a simulated client. It has seen little real play so far, especially in combat. Expect rough edges, and please report them with the output of `/fw debug`.
 
 ## What it tracks
 
@@ -20,6 +20,8 @@ It was built for the combat addon restrictions of the modern client, so it keeps
 Felwatch can also keep your Soul Shards at or under a number you choose, deleting the extras. It is off to begin with. See [Soul Shard limit](#soul-shard-limit).
 
 A **channel bar** shows your Drain Life, Drain Soul, Wrack, Health Funnel, Rain of Fire and Hellfire, and marks in blue where you can spend a global cooldown without losing a tick. See [Channel bar](#channel-bar).
+
+A **summon list** collects everyone who types 123 in party or raid chat; click a name to target them and cast Ritual of Summoning. See [Summon list](#summon-list).
 
 The demon reminder stays away while you are mounted, on a flight path, or after a Demonic Sacrifice. Only spells your character has learned are tracked, so a level 12 Warlock and a level 60 one each see what applies to them. Every tracker can be switched off.
 
@@ -64,7 +66,7 @@ The options window (`/fw`) is a grimoire:
 - a cut stone per theme that you click, and a tick box with its spell icon for every tracker, on the page of the frame it belongs to;
 - a status line along the bottom.
 
-It opens on an **Overview**: your Soul Shards, how many trackers and frames are on and the active profile at a glance, each frame (the four groups and the channel bar) with what it is set to (click one to open its page), the quick setup and the slash commands.
+It opens on an **Overview**: your Soul Shards, how many trackers and frames are on and the active profile at a glance, each frame (the four groups, the channel bar and the summon list) with what it is set to (click one to open its page), the quick setup and the slash commands.
 
 The theme tints the windows as well as the trackers: the hide of the cover, the stone in the header, the ticks and the sliders all take its colour.
 
@@ -92,6 +94,31 @@ Felwatch knows Nightfall is up from the Shadow Trance buff whenever the game sho
 The bar can fill from the left instead of draining. Each thing is drawn once: the first window opens as the global from starting the channel ends, so that global has no mark of its own, and a DoT running out under Wrack has its icon of what to cast. The spell icon, its name, the time left and the tick marks can each be switched off, as can the lane and the icons for what to cast, and the bar has its own width, height and opacity. While you arrange the frames, its label sits under it, clear of the icons. It is on to begin with and moves like the other frames.
 
 The Wrack timings (the bonus tick halfway between a DoT's usual ticks, its beat not moving, a recast starting it over) were measured in game by the author of Warlock Kit; see [Sources and credits](#sources-and-credits).
+
+## Summon list
+
+When someone in your group types `123` in party or raid chat, their name goes on a list on your screen, in their class colour and in the order they asked.
+
+- **Click a name** to target that person and cast Ritual of Summoning on them. They leave the list once the ritual has started. If the cast is interrupted or refused, they stay on it, so you can click again. A summon you cast on them from your own action bar counts too.
+- **The cross** beside a name takes that one person off, and **Clear all** in the header empties the list.
+- **Summoned by someone else?** They are taken off as soon as the game asks them to accept the summon, so two Warlocks can work through the same requests.
+- **Already with you?** Someone who has been near you for three seconds is taken off too. Near is about 40 yards; in instances, where the game can hide that from addons, it is anyone in view, about 100 yards.
+- Someone who leaves the group is taken off by themselves. Someone who asks twice is listed once, and anyone can ask again after their summon.
+
+The message has to start with 123 as a number of its own: `123`, `123 pls` and `+123` count, while `1234` and "type 123 for a summon" do not. Your own messages are ignored. With more than ten people waiting, the list shows the first ten and counts the rest.
+
+The list is for use out of combat. It is put away for a fight and comes back after it, with whoever asked in the meantime. During a boss fight and in PvP the game can hide chat from addons, and a 123 typed then is missed: that person has to type it again.
+
+Felwatch knows that the ritual has started, not whether it was finished. If nobody helps at the portal and it fails, the person has to type 123 again. A summon by another Warlock is only noticed once it reaches the person, not while it is still being cast.
+
+It is on to begin with, once you have learned Ritual of Summoning. Its page in the options switches it off and sets its width, row height and opacity.
+
+**Moving and sizing it.** The list is never locked, unlike the other frames. Whenever it is on screen:
+
+- drag its header ("Summons") to move it;
+- drag the grip under its bottom right corner to size it: across for the width, down for the height of the rows and their text.
+
+It stays where you put it, at the size you made it.
 
 ## Soul Shard limit
 
@@ -124,7 +151,7 @@ Sounds play through the master channel, so you hear them even with the game's so
 
 ## Moving the frames
 
-Open the options window with `/fw`. While it is open, every group is outlined and labelled and carries sample content for all of its trackers, so you see each one at its full size. The channel bar plays sample channels, a Wrack and a Drain Life in turn. Drag each one where you want it, and close the window when you are done.
+Open the options window with `/fw`. While it is open, every group is outlined and labelled and carries sample content for all of its trackers, so you see each one at its full size. The channel bar plays sample channels, a Wrack and a Drain Life in turn, and the summon list shows three made-up names. Drag each one where you want it, and close the window when you are done.
 
 Trackers and groups that are switched off stay out of sight, here too. The samples disappear when the window closes. The window opens at the left edge and remembers where you drag it.
 
@@ -141,6 +168,8 @@ Every group appears with sample content and a labelled outline. Drag each one wh
 ```
 
 `/fw reset` puts every frame back in its default position.
+
+The [summon list](#summon-list) needs none of this: it can be moved and sized whenever it is on screen.
 
 ## Commands
 
@@ -231,6 +260,7 @@ Felwatch/
   Core/Nightfall.lua  whether Nightfall is up, from the buff or four other signs
   Core/Channel.lua    your channels: ticks, Wrack's bonus ticks, where a global fits, what to cast
   Core/Shards.lua     the Soul Shard limit: deletes the extras, one per key press or click
+  Core/Summons.lua    who asked for a summon with 123, and when they have had it
   Core/Commands.lua   slash commands
   UI/Theme.lua        themes, fonts and shared media
   UI/Sounds.lua       the sounds a proc alert can make
@@ -240,6 +270,7 @@ Felwatch/
   UI/Engine.lua       displays the game draws while it hides auras
   UI/Groups.lua       the four movable groups
   UI/ChannelBar.lua   the channel bar
+  UI/SummonList.lua   the summon list, a click on a name summons
   UI/Options.lua      the options window
   UI/Setup.lua        the quick setup shown on a first install
   UI/Minimap.lua      the minimap button
@@ -305,10 +336,10 @@ They load the addon into a mock client and walk it through real situations, incl
 Pushing a version tag publishes the addon to CurseForge and as a GitHub release:
 
 ```bash
-# after the commit that sets ## Version: 0.7.0 in Felwatch/Felwatch.toc has reached main
+# after the commit that sets ## Version: 0.8.0 in Felwatch/Felwatch.toc has reached main
 git switch main && git pull
-git tag v0.7.0
-git push origin v0.7.0
+git tag v0.8.0
+git push origin v0.8.0
 ```
 
 The Release workflow (`.github/workflows/release.yml`) does the rest, in this order:

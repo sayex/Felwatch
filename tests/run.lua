@@ -13,6 +13,7 @@ local IDS = {
     shadowTrance = 17941, shadowBolt = 25307, soulLink = 19028, amplifyCurse = 18288,
     summonImp = 688, summonVoidwalker = 697, demonicSacrifice = 18788, createHealthstone = 11730,
     soulstoneUse = 20765, drainSoul = 11675, drainLife = 11700, wrack = 1316697,
+    ritualOfSummoning = 698,
 }
 local SOUL_SHARD = 6265
 
@@ -1961,7 +1962,7 @@ test("options window opens on an overview of the frames", function()
     check(showing("Overview"), "opens on the overview")
     check(showing("4"), "Soul Shards counted")
     check(showing("16 / 16"), "every tracker counted as on")
-    check(showing("5 / 5"), "every frame counted as on")
+    check(showing("6 / 6"), "every frame counted as on")
     check(showing("Default"), "active profile named")
     check(showing("Icons, always shown, 6 of 6 on"), "reminders summed up")
     check(showing("Bars, always shown, 5 of 5 on"), "target summed up")
@@ -1971,7 +1972,7 @@ test("options window opens on an overview of the frames", function()
     ns.cfg.groups.target.enabled = false
     ns.cfg.groups.procs.show = "combat"
     ns:Fire("SETTINGS_CHANGED")
-    check(showing("15 / 16") and showing("4 / 5"), "figures follow the settings")
+    check(showing("15 / 16") and showing("5 / 6"), "figures follow the settings")
     check(showing("Icons, always shown, 5 of 6 on"), "a tracker switched off is counted out")
     check(showing("Switched off"), "a frame switched off says so")
     check(showing("Orbs, in combat, 4 of 4 on"), "when a frame shows is named")
@@ -2717,6 +2718,368 @@ test("channel bar: Wrack says which of your DoTs is missing, leaving Agony out u
     Mock.StopChannel()
 end)
 
+---------------------------------------------------------------------------
+-- Summons
+---------------------------------------------------------------------------
+local JAINA = { guid = "Player-1-0000000A", name = "Jaina", surname = "Proudmoore", class = "MAGE" }
+local ANDUIN = { guid = "Player-1-0000000B", name = "Anduin", class = "PRIEST" }
+local VARIAN = { guid = "Player-1-0000000C", name = "Varian", class = "WARRIOR" }
+local TESTER = { guid = "Player-1-00000001", name = "Tester", class = "WARLOCK" }
+
+-- The names on the summon list, as they are on screen, top to bottom.
+local function summonList(ns)
+    local names = {}
+    for _, row in ipairs(ns.SummonList.parts.rows) do
+        if row:IsVisible() then
+            names[#names + 1] = row.name:GetText()
+        end
+    end
+    return table.concat(names, ", ")
+end
+
+local function lastCast()
+    return Mock.casts[#Mock.casts] or {}
+end
+
+test("summons: 123 in party or raid chat puts someone on the list, once", function()
+    local ns = boot()
+    check(not ns.SummonList.anchor:IsShown(), "nobody waiting: nothing on screen")
+    Mock.SetGroup("party", { JAINA, ANDUIN })
+    Mock.Say("PARTY", JAINA, "123")
+    equal(summonList(ns), "Jaina Proudmoore", "on the list at once, surname included")
+    equal(ns.SummonList.parts.title:GetText(), "Summons (1)", "counted")
+    equal(ns.SummonList.parts.rows[1].name.textColor[1], RAID_CLASS_COLORS.MAGE.r, "in their class colour")
+    Mock.Say("PARTY_LEADER", ANDUIN, " 123 pls")
+    Mock.Say("PARTY", JAINA, "123!!")
+    equal(summonList(ns), "Jaina Proudmoore, Anduin", "in the order they asked, nobody twice")
+
+    Mock.SetGroup("raid", { ANDUIN, VARIAN, JAINA })
+    Mock.Say("RAID", VARIAN, "123")
+    equal(summonList(ns), "Jaina Proudmoore, Anduin, Varian", "raid chat too; the list outlives the change to a raid")
+    Mock.Say("RAID_LEADER", TESTER, "123")
+    equal(#ns.Summons.queue, 3, "you cannot summon yourself")
+end)
+
+test("summons: only a message that starts with 123 counts", function()
+    local ns = boot()
+    for _, text in ipairs({ "123", " 123 ", "123 pls", "+123", "123!", "123, thanks", "123\n" }) do
+        check(ns.Summons.IsRequest(text), ("%q asks for a summon"):format(text))
+    end
+    for _, text in ipairs({ "1234", "0123", "123g", "12 3", "type 123 for a summon", "", "hello",
+        "|cffffffff|Hitem:123|h[Thing]|h|r" }) do
+        check(not ns.Summons.IsRequest(text), ("%q does not"):format(text))
+    end
+    check(not ns.Summons.IsRequest(nil), "nor does nothing")
+end)
+
+test("summons: a click targets the person and casts, and they leave the list once it goes off", function()
+    local ns = boot()
+    Mock.SetGroup("raid", { ANDUIN, VARIAN, JAINA })
+    Mock.Say("RAID", JAINA, "123")
+    Mock.Say("RAID", VARIAN, "123")
+    local rows = ns.SummonList.parts.rows
+    -- The raid is shuffled after they asked: the click still finds them.
+    Mock.SetGroup("raid", { JAINA, ANDUIN, VARIAN })
+    rows[1]:Click()
+    equal(lastCast().spell, "Ritual of Summoning", "the ritual is cast")
+    equal(lastCast().target, JAINA.guid, "on the person clicked")
+    equal(summonList(ns), "Jaina Proudmoore, Varian", "still listed while it is being cast")
+
+    -- Interrupted: nothing went off, so they are still waiting.
+    Mock.StartCast(IDS.ritualOfSummoning)
+    Mock.Advance(1)
+    equal(#ns.Summons.queue, 2, "an interrupted cast keeps them on the list")
+
+    -- This time it goes off, while something else has been targeted.
+    rows[1]:Click()
+    Mock.StartCast(IDS.ritualOfSummoning)
+    Mock.SetTarget({ guid = VARIAN.guid, hostile = false, auras = {} })
+    Mock.Cast(IDS.ritualOfSummoning)
+    equal(summonList(ns), "Varian", "the one it was cast on is off the list")
+
+    -- Without a cast time there is no start to the cast.
+    rows[1]:Click()
+    equal(lastCast().target, VARIAN.guid, "the next one moved up")
+    Mock.Cast(IDS.ritualOfSummoning)
+    equal(#ns.Summons.queue, 0, "everyone was summoned")
+    check(not ns.SummonList.anchor:IsShown(), "and the list is gone")
+
+    -- They can ask again.
+    Mock.Say("RAID", VARIAN, "123")
+    equal(summonList(ns), "Varian", "asked again, listed again")
+end)
+
+test("summons: a summon from your own action bar counts, other spells do not", function()
+    local ns = boot()
+    Mock.SetGroup("party", { JAINA, ANDUIN })
+    Mock.Say("PARTY", JAINA, "123")
+    Mock.Say("PARTY", ANDUIN, "123")
+    Mock.SetTarget({ guid = ANDUIN.guid, hostile = false, auras = {} })
+    Mock.Cast(IDS.demonArmor)
+    equal(#ns.Summons.queue, 2, "another spell changes nothing")
+    Mock.world.spellNames[7720] = "Ritual of Summoning"
+    Mock.Cast(7720)
+    equal(#ns.Summons.queue, 2, "nor does helping at someone else's portal, even under the same name")
+    Mock.Cast(IDS.ritualOfSummoning)
+    equal(summonList(ns), "Jaina Proudmoore", "the target of the summon is off the list")
+end)
+
+test("summons: someone summoned by another Warlock is off the list", function()
+    local ns = boot()
+    Mock.SetGroup("raid", { ANDUIN, VARIAN, JAINA })
+    for _, member in ipairs({ ANDUIN, VARIAN, JAINA }) do
+        Mock.Say("RAID", member, "123")
+    end
+    Mock.SetSummon("raid3", 1)
+    equal(summonList(ns), "Anduin, Jaina Proudmoore", "off once the summon reaches them, the others stay")
+    equal(#Mock.casts, 0, "without a cast of yours")
+
+    Mock.SetSummon("raid3", 3)
+    Mock.Say("RAID", VARIAN, "123")
+    equal(#ns.Summons.queue, 3, "declined and asked again: listed again")
+    Mock.Fire("INCOMING_SUMMON_CHANGED", "raid3")
+    Mock.SetSummon("raid3", 0)
+    equal(#ns.Summons.queue, 3, "an old summon does not take them off")
+    Mock.SetSummon("raid3", 1)
+    equal(#ns.Summons.queue, 2, "a new one does")
+
+    C_IncomingSummon = false
+    Mock.Fire("INCOMING_SUMMON_CHANGED", "raid2")
+    equal(#ns.Summons.queue, 2, "a client that cannot tell drops nobody")
+end)
+
+test("summons: someone who makes it to you is off the list", function()
+    local ns = boot()
+    Mock.SetGroup("raid", { ANDUIN, VARIAN, JAINA })
+    for _, member in ipairs({ ANDUIN, VARIAN, JAINA }) do
+        Mock.Say("RAID", member, "123")
+    end
+    Mock.Advance(10)
+    equal(#ns.Summons.queue, 3, "far away: everyone stays")
+
+    Mock.world.distance = { [VARIAN.guid] = "near", [ANDUIN.guid] = "view" }
+    Mock.Advance(2)
+    Mock.world.distance[VARIAN.guid] = nil
+    Mock.Advance(2)
+    Mock.world.distance[VARIAN.guid] = "near"
+    Mock.Advance(2)
+    equal(#ns.Summons.queue, 3, "flying past, even twice, is not arriving")
+    Mock.Advance(2)
+    equal(summonList(ns), "Anduin, Jaina Proudmoore", "near you for a while: off; in view is not near")
+
+    Mock.world.rangeHidden = true
+    Mock.Advance(4)
+    equal(summonList(ns), "Jaina Proudmoore", "range hidden, as in an instance: in view will do")
+    equal(#Mock.errors, 0, "without an error")
+end)
+
+test("summons: people can be taken off one at a time or all at once, or by leaving", function()
+    local ns = boot()
+    Mock.SetGroup("raid", { ANDUIN, VARIAN, JAINA })
+    for _, member in ipairs({ ANDUIN, VARIAN, JAINA }) do
+        Mock.Say("RAID", member, "123")
+    end
+    local parts = ns.SummonList.parts
+    parts.rows[2].cross:Click()
+    equal(summonList(ns), "Anduin, Jaina Proudmoore", "the cross takes one off")
+    equal(#Mock.casts, 0, "and summons nobody")
+    parts.clear:Click()
+    equal(#ns.Summons.queue, 0, "Clear all empties the list")
+    check(not ns.SummonList.anchor:IsShown(), "and puts it away")
+
+    for _, member in ipairs({ ANDUIN, VARIAN, JAINA }) do
+        Mock.Say("RAID", member, "123")
+    end
+    Mock.SetGroup("raid", { ANDUIN, JAINA })
+    equal(summonList(ns), "Anduin, Jaina Proudmoore", "someone who leaves the group is off the list")
+    -- The game has not loaded the whole group yet: nobody is dropped for it.
+    Mock.world.memberCount = 3
+    Mock.SetGroup("raid", { ANDUIN })
+    equal(#ns.Summons.queue, 2, "nobody is dropped while the group is incomplete")
+    Mock.SetGroup(nil)
+    equal(#ns.Summons.queue, 0, "leaving the group yourself empties it")
+end)
+
+test("summons: put away for a fight, and back after it with whoever asked meanwhile", function()
+    local ns, world = boot()
+    Mock.SetGroup("party", { JAINA, ANDUIN, VARIAN })
+    Mock.Say("PARTY", JAINA, "123")
+    local row = ns.SummonList.parts.rows[1]
+    Mock.SetCombat(true)
+    settle()
+    check(not ns.SummonList.anchor:IsShown(), "put away in combat")
+    Mock.Say("PARTY", ANDUIN, "123")
+    check(not ns.SummonList.anchor:IsShown(), "a request does not bring it back")
+    row:Click()
+    equal(#Mock.casts, 0, "nothing is cast in combat")
+    -- A boss fight can hide chat from addons.
+    world.chatHidden = true
+    Mock.Say("PARTY", VARIAN, "123")
+    world.chatHidden = false
+    Mock.SetCombat(false)
+    settle()
+    equal(summonList(ns), "Jaina Proudmoore, Anduin", "back after the fight, with whoever could be heard")
+end)
+
+test("summons: a long list shows ten and counts the rest", function()
+    local ns = boot()
+    local members = {}
+    for index = 1, 13 do
+        members[index] = { guid = "Player-1-1" .. index, name = "Raider" .. index, class = "MAGE" }
+    end
+    Mock.SetGroup("raid", members)
+    for _, member in ipairs(members) do
+        Mock.Say("RAID", member, "123")
+    end
+    local parts = ns.SummonList.parts
+    equal(#parts.rows, 10, "ten rows")
+    equal(parts.title:GetText(), "Summons (13)", "all counted")
+    check(parts.more:IsVisible() and parts.more:GetText() == "and 3 more", "the rest named under it")
+    parts.rows[1].cross:Click()
+    equal(parts.rows[10].name:GetText(), "Raider11", "the next one moves up")
+end)
+
+test("summons: off, or not learned yet, nobody is listed", function()
+    local ns = boot({ unlearned = { "ritualOfSummoning" } })
+    Mock.SetGroup("party", { JAINA })
+    Mock.Say("PARTY", JAINA, "123")
+    equal(#ns.Summons.queue, 0, "a Warlock who cannot summon has no list")
+
+    ns = boot()
+    Mock.SetGroup("party", { JAINA })
+    Mock.Say("PARTY", JAINA, "123")
+    ns.cfg.summons.enabled = false
+    ns:Fire("SETTINGS_CHANGED")
+    equal(#ns.Summons.queue, 0, "switching it off empties the list")
+    Mock.Say("PARTY", JAINA, "123")
+    equal(#ns.Summons.queue, 0, "and nobody goes on it")
+    SlashCmdList.FELWATCH("")
+    settle()
+    check(not ns.SummonList.anchor:IsShown(), "switched off, it has no outline either")
+end)
+
+test("summons: samples while the frames are arranged, and its place is kept", function()
+    local ns = boot()
+    SlashCmdList.FELWATCH("unlock")
+    settle()
+    local list = ns.SummonList
+    equal(#ns.Summons.queue, 0, "nobody is waiting")
+    check(summonList(ns) ~= "" and list.parts.handle:IsShown(), "samples and an outline")
+    list.parts.rows[1]:Click()
+    list.parts.rows[1].cross:Click()
+    list.parts.clear:Click()
+    equal(#Mock.casts, 0, "a sample summons nobody")
+    list.parts.handle.scripts.OnDragStart(list.parts.handle)
+    list.anchor.dragged = { 683 - 100, 384 + 40 }
+    list.parts.handle.scripts.OnDragStop(list.parts.handle)
+    equal(ns.cfg.summons.x, -100, "saved x")
+    equal(ns.cfg.summons.y, 40, "saved y")
+    SlashCmdList.FELWATCH("lock")
+    settle()
+    check(not list.anchor:IsShown(), "gone once locked")
+    SlashCmdList.FELWATCH("reset")
+    equal(ns.cfg.summons.x, ns.defaults.summons.x, "position reset")
+end)
+
+test("summons: moved by its header and sized by its grip whenever it is on screen", function()
+    local ns, world = boot()
+    equal(ns.cfg.locked, true, "the frames are locked")
+    Mock.SetGroup("party", { JAINA, ANDUIN, VARIAN })
+    Mock.Say("PARTY", JAINA, "123")
+    Mock.Say("PARTY", ANDUIN, "123")
+    local list, cfg = ns.SummonList, ns.cfg.summons
+    local body, grip = list.parts.body, list.parts.grip
+    check(not list.parts.handle:IsShown() and grip:IsVisible(), "no outline, but a grip")
+
+    body.scripts.OnDragStart(body)
+    check(list.anchor.moving, "the header drags it")
+    list.anchor.dragged = { 683 - 200, 384 + 60 }
+    body.scripts.OnDragStop(body)
+    equal(cfg.x, -200, "saved x")
+    equal(cfg.y, 60, "saved y")
+
+    -- From here on the cursor moves the grip: 40 to the right, 30 down over
+    -- three lines, the header and two rows.
+    local function drag(x, y)
+        world.cursor = { 700, 300 }
+        grip.scripts.OnMouseDown(grip)
+        world.cursor = { 700 + x, 300 - y }
+        Mock.Advance(0.1)
+    end
+    drag(40, 30)
+    equal(cfg.width, 200, "wider")
+    equal(cfg.size, 30, "higher rows")
+    equal(list.parts.rows[1].width, 200, "the rows follow at once")
+    equal(list.parts.rows[2].height, 30, "in height too")
+    grip.scripts.OnMouseUp(grip)
+    equal(cfg.x - cfg.width / 2, -200 - 160 / 2, "the left edge stays put")
+    equal(cfg.y + cfg.size / 2, 60 + 20 / 2, "and so does the top")
+    world.cursor = { 900, 100 }
+    Mock.Advance(0.1)
+    equal(cfg.width, 200, "let go, it no longer follows the mouse")
+
+    drag(2000, 2000)
+    grip.scripts.OnMouseUp(grip)
+    equal(cfg.width, 320, "no wider than this")
+    equal(cfg.size, 40, "nor higher")
+    drag(-2000, -2000)
+    grip.scripts.OnMouseUp(grip)
+    equal(cfg.width, 120, "no narrower than this")
+    equal(cfg.size, 14, "nor lower")
+
+    -- A fight puts the list away with the grip still held.
+    drag(20, 0)
+    local setups = 0
+    ns:Listen("SETTINGS_CHANGED", function() setups = setups + 1 end)
+    Mock.SetCombat(true)
+    settle()
+    equal(setups, 0, "the other frames are not set up again in a fight")
+    world.cursor = { 1200, 300 }
+    Mock.SetCombat(false)
+    settle()
+    check(list.anchor:IsShown(), "back after the fight")
+    equal(cfg.width, 140, "at the size it had reached")
+    -- And with the header held.
+    body.scripts.OnDragStart(body)
+    list.anchor.dragged = { 683 + 10, 384 + 20 }
+    list.parts.clear:Click()
+    check(not list.anchor.moving, "emptied in the middle of a drag, it is let go")
+    equal(cfg.x, 10, "where it had got to")
+
+    -- Kept for the next session.
+    ns = boot({ saved = FelwatchDB })
+    equal(ns.cfg.summons.width, 140, "size kept")
+    equal(ns.cfg.summons.x, 10, "place kept")
+end)
+
+test("summons: sized under the overall scale, and with the options window open", function()
+    local ns, world = boot()
+    ns.cfg.scale = 2
+    ns:Fire("SETTINGS_CHANGED")
+    SlashCmdList.FELWATCH("")
+    for index = 1, #Mock.frames do
+        if rawget(Mock.frames[index], "label") == "Open Summons" then
+            Mock.frames[index]:Click()
+        end
+    end
+    settle()
+    local list = ns.SummonList
+    local grip = list.parts.grip
+    check(grip:GetFrameLevel() > list.parts.handle:GetFrameLevel(), "the grip is above the outline")
+    world.cursor = { 700, 300 }
+    grip.scripts.OnMouseDown(grip)
+    world.cursor = { 740, 300 }
+    Mock.Advance(0.1)
+    grip.scripts.OnMouseUp(grip)
+    equal(ns.cfg.summons.width, 180, "40 pixels are 20 at twice the size")
+    local shown = false
+    for index = 1, #Mock.frames do
+        local slider = Mock.frames[index]
+        shown = shown or (slider.kind == "Slider" and slider.value == 180 and slider.maxValue == 320)
+    end
+    check(shown, "the options follow")
+end)
+
 test("debug command reports the state", function()
     local ns = boot()
     Mock.SetCombat(true, true)
@@ -2899,7 +3262,7 @@ test("touches only the globals it is meant to", function()
         local expected = name == "SLASH_FELWATCH1" or name == "SLASH_FELWATCH2" or name == "SlashCmdList"
             or name == "FelwatchDB" or name == "FelwatchOptions" or name == "FelwatchSetup"
             or name == "Felwatch_OnAddonCompartmentClick" or name == "FelwatchMinimapButton"
-            or name == "FelwatchChannelBar"
+            or name == "FelwatchChannelBar" or name == "FelwatchSummons"
             or name == "Felwatch_DeleteExtraShard" or name == "BINDING_HEADER_FELWATCH"
             or name == "BINDING_NAME_FELWATCH_DELETE_SHARD"
             or name:find("^FelwatchGroup_") ~= nil
