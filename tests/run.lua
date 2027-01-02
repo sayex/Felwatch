@@ -35,6 +35,7 @@ end
 -- options.class      player class token (default WARLOCK)
 -- options.unlearned  spell keys the character has not learned
 -- options.setup      function(world) run before login
+-- options.entered    function(world) run as soon as the world is entered
 -- options.saved      saved settings from an earlier session
 -- options.engine     the client offers Blizzard's aura container, so the
 --                    game can draw hidden auras itself (off by default, so
@@ -84,7 +85,10 @@ local function boot(options)
     end
 
     Mock.Fire("PLAYER_LOGIN")
-    Mock.Fire("PLAYER_ENTERING_WORLD")
+    Mock.Fire("PLAYER_ENTERING_WORLD", true, false)
+    if options.entered then
+        options.entered(world)
+    end
     Mock.Advance(0.3)
     return ns, world
 end
@@ -3179,10 +3183,19 @@ end)
 test("Escape postpones the quick setup instead of finishing it", function()
     local ns = boot({ fresh = true })
     ns.Setup.rows.dots:Click()
-    FelwatchSetup:Hide()
+    Mock.Escape()
     settle()
+    check(not ns.Setup.IsOpen(), "window put away")
     check(not ns.preview, "samples gone")
     equal(FelwatchDB.setupDone, false, "still pending")
+    -- Later loading screens and cinematics do not bring it back.
+    Mock.Fire("PLAYER_ENTERING_WORLD", false, false)
+    settle()
+    Mock.Cinematic(true)
+    settle()
+    Mock.Cinematic(false)
+    settle()
+    check(not ns.Setup.IsOpen(), "stays away for the rest of the session")
     local saved = FelwatchDB
     ns = boot({ saved = saved })
     check(ns.Setup.IsOpen(), "back at the next login")
@@ -3196,6 +3209,46 @@ test("quick setup waits for combat to end", function()
     Mock.SetCombat(false)
     settle()
     check(ns.Setup.IsOpen(), "shown once the fight is over")
+end)
+
+-- The game closes every window that Escape closes at these moments. That
+-- is not the player's doing, so the setup has to come back.
+test("quick setup survives the game closing windows", function()
+    local ns = boot({ fresh = true })
+    check(ns.Setup.IsOpen(), "still up after entering the world")
+    ns.Setup.rows.dots:Click()
+    for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_CONTROL_LOST" }) do
+        Mock.Fire(event)
+        settle()
+        check(ns.Setup.IsOpen() and ns.preview, "back after " .. event)
+    end
+    -- The intro of a new character, then Alt-Z twice.
+    Mock.Cinematic(true)
+    settle()
+    check(not ns.Setup.IsOpen(), "not put up behind a cinematic")
+    Mock.Cinematic(false)
+    settle()
+    check(ns.Setup.IsOpen() and ns.preview, "back after the cinematic")
+    Mock.ShowInterface(false)
+    settle()
+    Mock.ShowInterface(true)
+    settle()
+    check(ns.Setup.IsOpen() and ns.preview, "back with the interface")
+    equal(ns.cfg.trackers.corruption, true, "ticks kept throughout")
+    equal(#Mock.chat, 0, "without a word in the chat")
+
+    ns.Setup.done:Click()
+    Mock.Fire("PLAYER_ENTERING_WORLD")
+    settle()
+    check(not ns.Setup.IsOpen(), "gone for good once finished")
+end)
+
+test("a cinematic right at the first login only delays the quick setup", function()
+    local ns = boot({ fresh = true, entered = function() Mock.Cinematic(true) end })
+    check(not ns.Setup.IsOpen(), "not during the cinematic")
+    Mock.Cinematic(false)
+    settle()
+    check(ns.Setup.IsOpen(), "shown once it is over")
 end)
 
 test("quick setup can be reopened and leaves current choices alone", function()
