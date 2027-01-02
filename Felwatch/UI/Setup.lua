@@ -12,7 +12,8 @@ ns.Setup = Setup
 local WIDTH, PAD, ROW_GAP = 500, 20, 2
 local INTRO = "Each choice shows a sample on screen right away, and all of it can be changed later."
 local frame
-local waitingForCombat = false
+local due = false  -- a first install that still has to be shown the window
+local hiddenAt     -- GetTime() when the window last went away
 
 -- A module counts as on while any of its trackers is on.
 local function ModuleOn(module)
@@ -122,6 +123,7 @@ local function Build()
         Sync()
     end
     frame.onHide = function()
+        hiddenAt = GetTime()
         ns.SetPreview("setup", false)
     end
 
@@ -136,6 +138,7 @@ function Setup.Open()
         ns.Print("this character is not a Warlock, so there is nothing to set up.")
         return
     end
+    due = false
     if not frame then
         Build()
     end
@@ -158,8 +161,50 @@ function Setup.Close()
     end
 end
 
--- Called once at login. Opens the setup on a first install, after combat
--- if the character happens to log in fighting.
+---------------------------------------------------------------------------
+-- First install
+--
+-- The window cannot simply be opened at login. The game closes every window
+-- that Escape closes as you enter the world, which comes right after, and
+-- again when you lose control of your character or the interface comes back
+-- from being hidden, as it is for a new character's intro. So the window
+-- opens a frame after the world is entered, and an unfinished one that the
+-- game closed comes back. One put away with Escape waits for the next login.
+---------------------------------------------------------------------------
+
+-- Hidden and shown with the whole interface, and its OnUpdate rests while
+-- it is hidden, so nothing opens behind a cinematic.
+local watcher = CreateFrame("Frame", nil, UIParent)
+
+-- Opens the window on the first frame outside a fight.
+local function OpenWhenClear()
+    if due and ns.Sense.ctx.combat then
+        return
+    end
+    watcher:SetScript("OnUpdate", nil)
+    if due then
+        Setup.Open()
+    end
+end
+
+-- Runs as the game closes windows, which may be just before or just after.
+local function OnGameClosesWindows()
+    if not ns.db or ns.db.setupDone then
+        return
+    end
+    if frame and (frame:IsShown() or hiddenAt == GetTime()) then
+        due = true
+    end
+    if due then
+        watcher:SetScript("OnUpdate", OpenWhenClear)
+    end
+end
+
+ns:On("PLAYER_ENTERING_WORLD", OnGameClosesWindows)
+ns:On("PLAYER_CONTROL_LOST", OnGameClosesWindows)
+watcher:SetScript("OnHide", OnGameClosesWindows)
+
+-- Called once at login, before the world is entered.
 function Setup.MaybeStart()
     if ns.db.setupDone or not ns.isWarlock then
         return
@@ -167,21 +212,8 @@ function Setup.MaybeStart()
     if not ns.db.setupSeeded then
         SeedStarterSet()
     end
-    if ns.Sense.ctx.combat then
-        waitingForCombat = true
-        return
-    end
-    Setup.Open()
+    due = true
 end
-
-ns:On("PLAYER_REGEN_ENABLED", function()
-    if waitingForCombat then
-        waitingForCombat = false
-        if not ns.db.setupDone then
-            Setup.Open()
-        end
-    end
-end)
 
 ns:Listen("SETTINGS_CHANGED", function()
     if frame and frame:IsShown() then
