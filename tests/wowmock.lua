@@ -579,7 +579,7 @@ local EVENTS = set [[
     UNIT_SPELLCAST_CHANNEL_START UNIT_SPELLCAST_CHANNEL_UPDATE UNIT_SPELLCAST_CHANNEL_STOP
     SPELL_ACTIVATION_OVERLAY_SHOW SPELL_ACTIVATION_OVERLAY_HIDE
     CHAT_MSG_PARTY CHAT_MSG_PARTY_LEADER CHAT_MSG_RAID CHAT_MSG_RAID_LEADER UNIT_SPELLCAST_START
-    INCOMING_SUMMON_CHANGED
+    INCOMING_SUMMON_CHANGED PLAYER_CONTROL_LOST
 ]]
 
 local function NewWorld()
@@ -1106,7 +1106,22 @@ function Mock.Drawn(region)
     return nil
 end
 
-function Mock.Fire(event, ...)
+-- The game closing every window that Escape closes (its CloseAllWindows).
+local function closeSpecialWindows()
+    for _, name in ipairs(UISpecialFrames) do
+        local frame = rawget(_G, name)
+        if frame and frame:IsShown() then
+            frame:Hide()
+        end
+    end
+end
+
+-- On these events the game's own interface closes those windows. Which of
+-- it and the addon hears an event first is not promised, so the mock closes
+-- them both before and after the addon.
+local CLOSES_WINDOWS = set "PLAYER_ENTERING_WORLD PLAYER_CONTROL_LOST"
+
+local function fire(event, ...)
     local listeners = Mock.registered[event]
     if not listeners then
         return
@@ -1125,6 +1140,45 @@ function Mock.Fire(event, ...)
             end
         end
     end
+end
+
+function Mock.Fire(event, ...)
+    if CLOSES_WINDOWS[event] then closeSpecialWindows() end
+    fire(event, ...)
+    if CLOSES_WINDOWS[event] then closeSpecialWindows() end
+end
+
+-- The player presses Escape.
+function Mock.Escape()
+    closeSpecialWindows()
+end
+
+-- Hides or shows the whole interface. Everything that was visible in it
+-- hears that it is hidden or shown, though its own IsShown does not change,
+-- and the game closes the Escape windows as the interface comes back.
+function Mock.ShowInterface(shown)
+    local affected = {}
+    if shown then UIParent.shown = true end
+    for _, frame in ipairs(Mock.frames) do
+        if frame ~= UIParent and Methods.IsVisible(frame) then
+            local object = frame
+            while object and object ~= UIParent do object = rawget(object, "parent") end
+            if object then affected[#affected + 1] = frame end
+        end
+    end
+    UIParent.shown = shown
+    for _, frame in ipairs(affected) do
+        local handler = frame.scripts[shown and "OnShow" or "OnHide"]
+        if handler then handler(frame) end
+    end
+    if shown then closeSpecialWindows() end
+end
+
+-- A cinematic starts or ends. It is a full-screen panel: the game closes
+-- the Escape windows, then hides the interface until it is over.
+function Mock.Cinematic(playing)
+    if playing then closeSpecialWindows() end
+    Mock.ShowInterface(not playing)
 end
 
 -- Lets game time pass, running OnUpdate scripts as the client would.
